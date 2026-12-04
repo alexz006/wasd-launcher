@@ -1,0 +1,42 @@
+// Program icon (also the window icon), the application manifest, the version block shown in the file's Properties,
+// and the start page served as https://wasd.localhost/ from inside the exe.
+// The version is written in two places: here (VER_*) and in app.manifest (assemblyIdentity version).
+#include <winver.h>
+
+#define VER_NUM 1,0,0,0
+#define VER_STR "1.0.0.0"
+
+1 ICON "icon.ico"
+1 24 "app.manifest"
+101 RCDATA "home.html"
+102 RCDATA "push.html"
+103 RCDATA "icon.png"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION VER_NUM
+PRODUCTVERSION VER_NUM
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"   // English (US), Unicode
+        BEGIN
+            VALUE "CompanyName", "WASD.Fly"
+            VALUE "FileDescription", "WASD Launcher - launcher for WebGPU and WebGL browser games"
+            VALUE "FileVersion", VER_STR
+            VALUE "InternalName", "WASDLauncher"
+            VALUE "LegalCopyright", "Copyright (C) 2026 WASD.Fly"
+            VALUE "OriginalFilename", "WASDLauncher.exe"
+            VALUE "ProductName", "WASD Launcher"
+            VALUE "ProductVersion", VER_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

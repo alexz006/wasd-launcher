@@ -1,0 +1,15 @@
+# Build output
+WASDLauncher.exe
+*.obj
+*.res
+
+# User data: bookmarks, covers, browser profile with cookies and logins
+data/
+
+# WebView2 SDK (NuGet package Microsoft.Web.WebView2, unzipped; see README, Build)
+sdk/
+
+.vs/
+
+# Release archive
+*.zip

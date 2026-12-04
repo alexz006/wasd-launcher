@@ -1,0 +1,1214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WASD Launcher</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23f2a65a'/%3E%3Cpath d='M7 11l3.2 11L13.4 14l2.6 8 2.6-8 3.2 8L25 11' fill='none' stroke='%231b1206' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+/* Layout: top bar (brand, search, add), a grid of 16:9 cover cards, a footer at the bottom of the window with hotkeys on the left and the WASD.Fly link on the right. */
+:root {
+  --bg: #eef1f6; --surface: #ffffff; --surface-2: #e4e9f1; --line: #cfd7e4;
+  --fg: #141a26; --muted: #5d6880; --accent: #c8731f; --accent-fg: #ffffff;
+  --danger: #c2413b; --shade: rgba(16, 22, 36, .55); --edge: #aab6ca;
+  --f-display: Bahnschrift, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --f-body: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --f-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --r: 10px;
+}
+@media (prefers-color-scheme: dark) { :root {
+  --bg: #0e131d; --surface: #161d2b; --surface-2: #1d2637; --line: #2a3549;
+  --fg: #e7ebf3; --muted: #8b96ad; --accent: #f2a65a; --accent-fg: #1b1206;
+  --danger: #ef6b64; --shade: rgba(4, 7, 13, .72); --edge: #40506e; color-scheme: dark } }
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; }
+body { user-select: none; }
+input, textarea { user-select: text; }
+.checks { display: flex; gap: 18px; justify-content: center; }
+.checks .check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.selbar .checks { margin: 0 12px 0 0; }
+body { min-height: 100vh; display: flex; flex-direction: column; }
+body { background: var(--bg); color: var(--fg); font: 14px/1.5 var(--f-body); animation: fade .22s ease both; transition: opacity .14s ease; }
+body.leaving { opacity: 0; }
+@keyframes fade { from { opacity: 0; } }
+@keyframes slide { from { opacity: 0; transform: translateY(4px); } }
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+.wrap { width: 100%; padding: 20px 24px 28px; flex: 1 0 auto; }
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+code { font-family: var(--f-mono); font-size: .92em; }
+
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+#sortBtn { display: none; }
+body.sortbtn #sortBtn { display: inline-flex; }
+#sortBtn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+body.sortbtn .tabs { flex: 1 1 100%; }
+body.sortbtn .seg { display: none; order: -1; margin: 0 0 0 auto; animation: slide .14s ease-out both; }
+body.sortbtn.sorting .seg { display: inline-flex; }
+.acts { display: flex; align-items: center; gap: 12px; }
+.brand { display: flex; align-items: center; gap: 10px; margin-right: auto; }
+.brand h1 { margin: 0; font: 600 20px/1 var(--f-display); letter-spacing: .02em; }
+.brand small { display: block; font: 400 11px/1.2 var(--f-mono); color: var(--muted); margin-top: 4px; }
+.search { position: relative; flex: 1 1 110px; min-width: 0; max-width: 340px; }
+.search input { width: 100%; height: 38px; padding: 0 12px 0 34px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); }
+input, textarea { transition: border-color .15s ease, box-shadow .15s ease; }
+input:hover, textarea:hover { border-color: var(--muted); }
+input:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.search svg { position: absolute; left: 11px; top: 11px; color: var(--muted); }
+.btn { height: 38px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--edge); background: var(--surface-2); font-weight: 600; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; transition: background-color .15s ease, border-color .15s ease, filter .15s ease, transform .1s ease, opacity .15s ease; }
+.btn:hover { border-color: var(--muted); }
+.btn:active:not(:disabled) { transform: scale(.96); }
+.btn.ghost { border-color: transparent; background: transparent; color: var(--muted); }
+.btn.ghost:hover { background: var(--surface-2); border-color: transparent; color: var(--fg); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.btn.primary:hover, .btn.danger:hover { filter: brightness(1.06); }
+.btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+.row .btn, .drawer .actions .btn, .selbar .btn.danger, .selbar .btn.danger + .btn { min-width: 96px; justify-content: center; }
+.btn.icon { width: 38px; padding: 0; justify-content: center; }
+.btn:disabled { opacity: .6; cursor: default; }
+
+.scrim { position: fixed; inset: 0; background: var(--shade); z-index: 20; opacity: 0; visibility: hidden; transition: opacity .24s ease, visibility 0s .24s; }
+.scrim.open { opacity: 1; visibility: visible; transition-delay: 0s; }
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 21; width: min(440px, 100%); background: var(--surface); border-left: 1px solid var(--line); box-shadow: -18px 0 40px rgba(0,0,0,.22); display: flex; flex-direction: column; transform: translateX(100%); visibility: hidden; transition: transform .28s cubic-bezier(.2, .8, .2, 1), visibility 0s .28s; }
+.drawer.open { transform: none; visibility: visible; transition-delay: 0s; }
+.only body > :not(#drawer):not(#bmDrawer):not(#toast) { display: none !important; }
+.only .drawer { width: 100%; box-shadow: none; transition: none; }
+.drawer header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 14px 14px 22px; border-bottom: 1px solid var(--line); }
+.drawer h2 { margin: 0; font: 600 17px/1 var(--f-display); letter-spacing: .02em; }
+.drawer form { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pane { flex: 1; min-height: 0; overflow-y: auto; padding: 22px; display: flex; flex-direction: column; gap: 22px; }
+.pane > * { flex: none; }
+.pane .low { margin-top: auto; display: grid; gap: 22px; }
+.field { display: grid; gap: 8px; min-width: 0; }
+.field .btn { justify-self: start; }
+.field .pair { display: flex; gap: 8px; }
+.field label, .field .cap { font: 600 12px/1 var(--f-display); text-transform: uppercase; letter-spacing: .12em; color: var(--muted); }
+.field textarea { display: block; width: 100%; min-height: 150px; resize: vertical; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); font: 400 12.5px/1.7 var(--f-mono); }
+.field .hint { color: var(--muted); font-size: 12.5px; }
+.field label.check { display: flex; align-items: center; gap: 10px; justify-self: start; padding: 2px 0; font: 400 14px/1.3 var(--f-body); text-transform: none; letter-spacing: 0; color: var(--fg); cursor: pointer; }
+.field label.check.sub { margin-left: 28px; }
+.field label.check:has(input:disabled) { opacity: .45; cursor: default; }
+.check input { appearance: none; flex: none; display: grid; place-content: center; width: 18px; height: 18px; margin: 0; border-radius: 5px; border: 1px solid var(--line); background: var(--bg); cursor: inherit; }
+.check input:hover:not(:disabled) { border-color: var(--muted); }
+.check input:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.check input:checked { background: var(--accent); border-color: var(--accent); }
+.check input:checked::after { content: ""; width: 10px; height: 6px; border: solid var(--accent-fg); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
+.field .ro { padding: 10px 14px; border-radius: 8px; background: var(--surface-2); font: 400 12.5px/1.7 var(--f-mono); overflow-wrap: anywhere; }
+.drawer .actions { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 22px; border-top: 1px solid var(--line); }
+
+.addwrap { display: grid; grid-template-rows: 0fr; opacity: 0; visibility: hidden; transition: grid-template-rows .24s cubic-bezier(.2, .8, .2, 1), opacity .2s ease, visibility 0s .24s; }
+.addwrap.open { grid-template-rows: 1fr; opacity: 1; visibility: visible; transition-delay: 0s; }
+.addclip { overflow: hidden; min-height: 0; }
+.add { margin-top: 16px; padding: 14px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); }
+.add form { display: flex; flex-wrap: wrap; gap: 10px; }
+.add input { flex: 1 1 260px; min-width: 0; height: 40px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); font-family: var(--f-mono); font-size: 13px; }
+
+.head { display: flex; align-items: center; gap: 12px; margin: 22px 0 12px; flex-wrap: wrap; }
+.tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex: 1 1 auto; min-width: 0; }
+.tabwrap { position: relative; display: inline-flex; align-items: center; border-radius: 8px; transition: background-color .15s ease; }
+.tabwrap.on { background: var(--surface-2); }
+.tabwrap.drop { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tabwrap.dragging { opacity: .35; }
+.tab { height: 38px; padding: 0 14px; border: 0; background: transparent; border-radius: 8px; color: var(--muted); font: 600 15px/1 var(--f-body); display: inline-flex; align-items: center; gap: 8px; max-width: 280px; transition: color .15s ease, background-color .15s ease; }
+.tab .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab .n { font: 500 13px/1 var(--f-body); color: var(--muted); }
+.tab:hover, .tabwrap.on .tab { color: var(--fg); }
+.tab.plus { width: 38px; padding: 0; justify-content: center; }
+.tab.plus:hover { background: var(--surface-2); }
+.tabmore { width: 28px; height: 28px; margin: 0 5px 0 -8px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); display: grid; place-items: center; transition: background-color .15s ease, color .15s ease; }
+.tabmore:hover { color: var(--fg); background: var(--surface); }
+.tabform input { height: 38px; width: 190px; font-size: 15px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); }
+.gpop { position: absolute; left: 0; top: calc(100% + 6px); z-index: 20; min-width: 170px; padding: 6px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface); box-shadow: 0 12px 30px rgba(0,0,0,.28); display: grid; animation: slide .14s ease-out both; }
+.gpop > button { text-align: left; border: 0; background: transparent; padding: 8px 10px; border-radius: 6px; transition: background-color .12s ease; }
+.gpop > button:hover { background: var(--surface-2); }
+.gpop .del { color: var(--danger); }
+.gpop p { margin: 6px 8px 12px; max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gpop .row { display: flex; gap: 8px; }
+.gpop .checks { justify-content: flex-start; margin: 0 8px 12px; white-space: nowrap; }
+.seg { margin-left: auto; flex: none; display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: transparent; padding: 6px 12px; font-size: 12.5px; color: var(--muted); transition: background-color .15s ease, color .15s ease; }
+.seg button:hover { color: var(--fg); }
+.seg button[aria-pressed="true"] { background: var(--surface-2); color: var(--fg); }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; }
+.card { position: relative; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); overflow: hidden; display: flex; flex-direction: column; min-width: 0; transition: transform .2s ease, border-color .2s ease, box-shadow .2s ease; }
+.card:hover, .card.hot { transform: translateY(-3px); border-color: var(--muted); box-shadow: 0 10px 24px rgba(0,0,0,.18); }
+.card.hot, .card.hot .thumb img, .card.hot .pick { transition: none; }
+.card.hot .thumb img { transform: scale(1.05); }
+.card.hot .pick { opacity: 1; }
+.card.dragging { opacity: .35; }
+.card.picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.pick { position: absolute; left: 10px; top: 10px; z-index: 3; width: 26px; height: 26px; padding: 0; border-radius: 7px; border: 1.5px solid rgba(255,255,255,.85); background: rgba(8, 12, 20, .55); color: transparent; display: grid; place-items: center; opacity: 0; transition: opacity .15s ease, background-color .15s ease, border-color .15s ease, transform .1s ease; }
+.card:hover .pick, .grid.picking .pick, .pick:focus-visible { opacity: 1; }
+.pick:hover { background: rgba(8, 12, 20, .8); }
+.pick:active { transform: scale(.92); }
+.pick[aria-checked="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.selbar { position: fixed; left: 16px; right: 16px; margin: 0 auto; width: fit-content; bottom: 58px; z-index: 25; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: center; padding: 8px 8px 8px 16px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); box-shadow: 0 14px 34px rgba(0,0,0,.34); opacity: 0; visibility: hidden; transform: translateY(12px); transition: opacity .18s ease, transform .18s ease, visibility 0s .18s; }
+.selbar.show { opacity: 1; visibility: visible; transform: translateY(0); transition-delay: 0s; }
+.selbar .cnt { font-weight: 600; white-space: nowrap; margin-right: 8px; }
+.selbar .del { color: var(--danger); }
+.selbar select { height: 38px; padding: 0 40px 0 12px; border-radius: 8px; border: 1px solid var(--line); font: inherit; color: inherit; appearance: none; max-width: 190px;
+  background: var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%238b96ad' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E") no-repeat right 14px center / 12px 12px; }
+body.picking .toast { bottom: 124px; }
+.grid.intro .card { animation: rise .36s cubic-bezier(.2, .8, .2, 1) both; animation-delay: calc(var(--i) * 45ms); }
+/* The picture grows on hover from its bottom edge, not from the middle: the rows next to the info block stay where they are.
+   Grown from the middle, a cover whose last visible rows differ from the rest (a game's dark footer, cut by the 16:9 crop)
+   showed a thin strip there that vanished on hover and came back. */
+.thumb { position: relative; aspect-ratio: 16 / 9; background: var(--surface); overflow: hidden; display: block; width: 100%; border: 0; padding: 0; }
+.thumb img { position: absolute; left: 0; top: 0; width: 100%; height: calc(100% + 1px); object-fit: cover; display: block; transform-origin: 50% 100%; transition: transform .35s ease; }
+.card:hover .thumb img { transform: scale(1.05); }
+.ph { position: absolute; inset: 0 0 -1px 0; display: grid; place-items: center; background: var(--surface-2); font: 700 44px var(--f-display); color: var(--line); }
+.spin { position: absolute; left: 10px; top: 10px; width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgba(255,255,255,.25); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.add input.bad, .field input.bad { border-color: var(--danger); }
+.body { padding: 10px 12px 12px; display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: start; }
+.body h3 { margin: 0; font: 600 14.5px/1.35 var(--f-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.host { grid-column: 1; font: 400 12px var(--f-mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.when { grid-column: 1; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.more { grid-column: 2; grid-row: 1 / span 3; width: 30px; height: 30px; border-radius: 7px; border: 1px solid transparent; background: transparent; color: var(--muted); display: grid; place-items: center; transition: background-color .15s ease, border-color .15s ease, color .15s ease; }
+.more:hover { border-color: var(--line); color: var(--fg); }
+.menu { position: absolute; right: 10px; bottom: 50px; z-index: 5; min-width: 210px; padding: 6px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface); box-shadow: 0 12px 30px rgba(0,0,0,.28); display: grid; }
+.menu button { text-align: left; border: 0; background: transparent; padding: 8px 10px; border-radius: 6px; transition: background-color .12s ease; }
+.menu.fresh { animation: slide .14s ease-out both; }
+.menu.down { bottom: auto; top: calc(100% - 12px); }
+.card:has(.menu) { overflow: visible; z-index: 7; transform: translateY(-3px); }
+.card:has(.menu) .thumb { border-radius: calc(var(--r) - 1px) calc(var(--r) - 1px) 0 0; overflow: hidden; }
+.confirm.fresh, .edit.fresh { animation: fade .16s ease both; }
+.menu button:hover { background: var(--surface-2); }
+.menu button, .gpop > button { display: flex; align-items: center; gap: 10px; }
+.ic { flex: none; color: var(--muted); }
+.del .ic { color: inherit; }
+.menu hr { border: 0; border-top: 1px solid var(--line); margin: 5px 4px; }
+.menu .del { color: var(--danger); }
+.confirm { position: absolute; inset: 0; z-index: 6; background: var(--surface); display: grid; align-content: center; gap: 12px; padding: 16px; text-align: center; }
+.confirm p { margin: 0; }
+.confirm small { color: var(--muted); font: 400 11.5px var(--f-mono); word-break: break-all; }
+.confirm .row { display: flex; gap: 8px; justify-content: center; }
+.sub select { height: 36px; padding: 0 40px 0 10px; border-radius: 8px; border: 1px solid var(--line); min-width: 0; font: inherit; color: inherit; appearance: none;
+  background: var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%238b96ad' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E") no-repeat right 14px center / 12px 12px; }
+
+.empty { grid-column: 1 / -1; padding: 40px 16px; text-align: center; color: var(--muted); border: 1px dashed var(--line); border-radius: var(--r); }
+.status { position: sticky; bottom: 0; z-index: 10; background: var(--bg); border-top: 1px solid var(--line); }
+.status .in { padding: 10px 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 22px; font: 400 12px/24px var(--f-mono); color: var(--muted); }
+.status .in > span { flex: 1 1 0; min-width: 150px; }
+.status .tail { display: flex; align-items: baseline; gap: 12px; margin-left: auto; align-self: flex-end; line-height: 24px; white-space: nowrap; }
+.status .ver { font-size: 12px; }
+.status b { color: var(--fg); font-weight: 500; }
+body.nofoot .status { display: none; }
+body.nofoot .selbar { bottom: 16px; }
+body.nofoot .toast { bottom: 22px; }
+.status .site { margin-left: auto; color: var(--accent); font: 600 13px var(--f-display); letter-spacing: .03em; text-decoration: none; white-space: nowrap; }
+.status .site { transition: filter .15s ease; }
+.status .site:hover { text-decoration: underline; filter: brightness(1.12); }
+kbd { font: 500 11px var(--f-mono); padding: 1px 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; color: var(--fg); }
+.field select { height: 40px; width: 100%; padding: 0 40px 0 12px; border-radius: 8px; border: 1px solid var(--line); background-color: var(--bg); font: inherit; color: inherit; appearance: none; cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b96ad' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 9l7 7 7-7'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 14px center; transition: border-color .15s ease, box-shadow .15s ease; }
+.field input:not([type=checkbox]) { height: 40px; width: 100%; min-width: 0; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); }
+.field select:hover { border-color: var(--muted); }
+.field select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+#noteBtn { position: relative; }
+#noteBtn .n { position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--accent-fg); font: 700 11px/18px var(--f-body); text-align: center; }
+#noteBtn .n:empty { display: none; }
+.drawer header .sp { margin-left: auto; }
+.notes { flex: 1; min-height: 0; overflow-y: auto; padding: 10px; display: grid; gap: 4px; align-content: start; }
+.note { position: relative; display: grid; gap: 4px; width: 100%; padding: 12px; border: 0; border-radius: 8px; background: transparent; text-align: left; cursor: pointer; transition: background .15s ease; }
+.note:hover { background: var(--surface-2); }
+.note .top { display: flex; justify-content: space-between; gap: 12px; font: 400 11.5px/1.3 var(--f-mono); color: var(--muted); }
+.note .top span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note .top time { flex: none; }
+.note .top img { width: 16px; height: 16px; margin-right: 7px; border-radius: 3px; vertical-align: -3px; object-fit: contain; }
+.note b { font-weight: 600; overflow-wrap: anywhere; }
+.note .pic { position: absolute; right: 12px; top: 36px; width: 40px; height: 40px; border-radius: 6px; object-fit: cover; }
+.note:has(.pic) b, .note:has(.pic) p { padding-right: 52px; }
+.note.new b::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--accent); vertical-align: 2px; }
+.note p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.notes .none { padding: 40px 12px; text-align: center; color: var(--muted); }
+#notePane header { justify-content: flex-start; gap: 4px; padding-left: 14px; }
+#notePane header .tab.on { color: var(--fg); background: var(--surface-2); }
+#notePane header #noteClose { margin-left: auto; }
+#notePane header .sp + #noteClose { margin-left: 0; }
+.sub { display: flex; align-items: center; gap: 10px; padding: 8px 6px 8px 12px; border-radius: 8px; }
+.sub:hover { background: var(--surface-2); }
+.sub img { flex: none; width: 16px; height: 16px; border-radius: 3px; object-fit: contain; }
+.sub .host { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sub select { flex: none; width: 150px; cursor: pointer; }
+.sub .btn.sure { color: var(--danger, #e5484d); }
+.askbox { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 20px; background: var(--shade); animation: fade .16s ease both; }
+.askbox form { display: grid; gap: 14px; width: min(440px, 100%); padding: 28px 24px 24px; border: 1px solid var(--edge); border-radius: 14px; background: var(--surface); box-shadow: 0 24px 64px rgba(0,0,0,.42); text-align: center; }
+.askbox .logo { justify-self: center; }
+.askbox .lead { color: var(--muted); font-size: 14.5px; }
+.menu, .gpop, .selbar { border-color: var(--edge); }
+.drawer { border-left-color: var(--edge); }
+.askbox p { margin: 0; font: 600 16px/1.35 var(--f-display); overflow-wrap: anywhere; }
+.askbox small { color: var(--muted); font: 400 11.5px/1.4 var(--f-mono); word-break: break-all; }
+.askbox .row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 4px; }
+.toast { position: fixed; left: 50%; bottom: 64px; z-index: 30; padding: 10px 16px; border-radius: 9px; background: var(--fg); color: var(--bg); font-weight: 500; max-width: 90vw; opacity: 0; visibility: hidden; transform: translate(-50%, 10px); transition: opacity .2s ease, transform .2s ease, visibility 0s .2s; }
+.toast.show { opacity: 1; visibility: visible; transform: translate(-50%, 0); transition-delay: 0s; }
+@media (max-width: 610px) {
+  .wrap { padding: 14px 14px 20px; }
+  .status .in { padding: 8px 14px; }
+  .bar { flex-wrap: nowrap; gap: 8px; }
+  .brand { margin-right: 0; }
+  .search { flex: 1 1 0; min-width: 0; max-width: none; }
+  .acts { gap: 8px; }
+  .head { margin: 12px 0; gap: 8px; }
+  .tab { height: 34px; padding: 0 10px; font-size: 14px; }
+  .tab.plus { width: 34px; }
+  .seg button { padding: 7px 8px; }
+}
+@media (max-width: 520px) { .brand { display: none; } }
+@media (max-width: 566px) { body.sortbtn .brand { display: none; } }
+@media (max-width: 400px) {
+  #addBtn { width: 38px; padding: 0; gap: 0; justify-content: center; font-size: 0; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+  <div class="bar">
+    <div class="brand">
+      <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--accent)"/><path d="M7 11l3.2 11L13.4 14l2.6 8 2.6-8 3.2 8L25 11" fill="none" stroke="var(--accent-fg)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <h1>WASD Launcher</h1>
+    </div>
+    <label class="search" for="q"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+      <input id="q" type="search" placeholder="Search bookmarks" autocomplete="off"></label>
+    <div class="acts">
+    <button class="btn primary" id="addBtn" aria-label="Add" aria-expanded="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Add</button>
+    <button class="btn icon" id="sortBtn" title="Sort" aria-label="Sort" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5v14M3.5 15.5L7 19l3.5-3.5M17 19V5M13.5 8.5L17 5l3.5 3.5"/></svg></button>
+    <button class="btn icon" id="noteBtn" title="Notifications" aria-label="Notifications" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7 2.5 7h-17S6 15 6 9"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg><span class="n" id="noteCount"></span></button>
+    </div>
+  </div>
+
+  <section class="addwrap" id="addPanel"><div class="addclip"><div class="add">
+    <form id="addForm">
+      <input id="url" type="text" required placeholder="https://url-address/" autocomplete="off" spellcheck="false">
+      <button class="btn primary" type="submit">Save</button>
+      <button class="btn" type="button" id="addCancel">Cancel</button>
+    </form>
+  </div></div></section>
+
+  <div class="head">
+    <div class="tabs" id="tabs"></div>
+    <div class="seg" role="group" aria-label="Sort">
+      <button aria-pressed="true" data-sort="custom">Custom</button>
+      <button aria-pressed="false" data-sort="recent">Recent</button>
+      <button aria-pressed="false" data-sort="name">By name</button>
+    </div>
+  </div>
+  </div>
+  <div class="grid" id="grid"><div class="empty">Loading...</div></div>
+
+</div>
+<footer class="status"><div class="in">
+  <span><kbd>F1</kbd> home · <kbd>Alt</kbd>+<kbd>←</kbd> back · <kbd>Alt</kbd>+<kbd>→</kbd> forward · <kbd>F5</kbd> reload · <kbd>F9</kbd> set cover · <kbd>F11</kbd> full screen</span>
+  <div class="tail"><small class="ver" id="ver"></small><a class="site" href="https://wasd.fly/">WASD.Fly</a></div>
+</div></footer>
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-label="Settings">
+  <header><h2>Settings</h2><button class="btn icon ghost" id="setClose" aria-label="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <form id="setForm">
+    <div class="pane">
+      <div class="field">
+        <label for="setNotify">Notifications</label>
+        <select id="setNotify"><option value="app">Launcher</option><option value="windows">Windows</option><option value="list">List only</option></select>
+      </div>
+      <div class="field">
+        <label for="setTheme">Theme</label>
+        <select id="setTheme"><option value="system">System</option><option value="light">Day</option><option value="dark">Night</option></select>
+      </div>
+      <div class="field">
+        <span class="cap">Windows</span>
+        <label class="check"><input type="checkbox" id="setAuto"><span>Start with Windows</span></label>
+        <label class="check sub"><input type="checkbox" id="setMin"><span>Start minimized</span></label>
+        <label class="check"><input type="checkbox" id="setTray"><span>Minimize to tray (default for bookmarks)</span></label>
+        <label class="check"><input type="checkbox" id="setNewWin"><span>Open bookmarks in new windows</span></label>
+        <label class="check sub"><input type="checkbox" id="setMinOpen"><span>Minimize the main window when a bookmark opens</span></label>
+        <label class="check"><input type="checkbox" id="setUpdates"><span>Check for updates</span></label>
+      </div>
+      <div class="field">
+        <span class="cap">Bookmarks</span>
+        <div class="pair"><button class="btn" type="button" id="setImport">Import</button><button class="btn" type="button" id="setExport">Export</button></div>
+        <input type="file" id="importFile" accept=".json,application/json" hidden>
+      </div>
+      <div class="low">
+        <div class="field" id="cmdField" hidden>
+          <span class="cap">Command line</span>
+          <div class="ro" id="cmdFlags"></div>
+        </div>
+        <div class="field">
+          <label for="setFlags">Launch flags</label>
+          <span class="hint">One flag per line</span>
+          <textarea id="setFlags" spellcheck="false" autocomplete="off"></textarea>
+        </div>
+      </div>
+    </div>
+    <div class="actions"><button class="btn" type="button" id="setCancel">Cancel</button><button class="btn primary" type="submit" id="setSave">Save</button></div>
+  </form>
+</aside>
+<aside class="drawer" id="bmDrawer" aria-label="Bookmark">
+  <header><h2>Bookmark</h2><button class="btn icon ghost" id="bmClose" aria-label="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <form id="bmForm">
+    <div class="pane">
+      <div class="field"><label for="bmTitle">Title</label><input id="bmTitle" name="title" autocomplete="off"></div>
+      <div class="field"><label for="bmUrl">Address</label><input id="bmUrl" name="url" autocomplete="off" spellcheck="false"></div>
+      <div class="field" id="bmGroupField"><label for="bmGroup">Group</label><select id="bmGroup" name="group"></select></div>
+      <div class="field">
+        <span class="cap">Remember</span>
+        <label class="check"><input type="checkbox" id="bmWin"><span>Window size and position</span></label>
+        <label class="check"><input type="checkbox" id="bmLast"><span>Last page</span></label>
+      </div>
+      <div class="field"><label for="bmTray">When minimized</label><select id="bmTray"><option value="">As in Settings</option><option value="1">To the tray</option><option value="0">To the taskbar</option></select></div>
+      <div class="field">
+        <span class="cap">Background</span>
+        <label class="check"><input type="checkbox" id="bmBg"><span>Keep running in the tray</span></label>
+      </div>
+      <div class="field">
+        <span class="cap">Full screen</span>
+        <label class="check"><input type="checkbox" id="bmNoFs"><span>Block requests from the site (F11 still works)</span></label>
+      </div>
+    </div>
+    <div class="actions"><button class="btn" type="button" id="bmCancel">Cancel</button><button class="btn primary" type="submit">Save</button></div>
+  </form>
+</aside>
+<aside class="drawer" id="notePane" aria-label="Notifications">
+  <header><button class="tab on" id="noteTabList" aria-pressed="true">Notifications</button><button class="tab" id="noteTabSubs" aria-pressed="false">Subscriptions</button><button class="btn ghost sp" id="noteClear" hidden>Clear</button><button class="btn icon ghost" id="noteClose" aria-label="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <div class="notes" id="notes"></div>
+  <div class="notes" id="subs" hidden></div>
+</aside>
+<div class="selbar" id="selbar"></div>
+<div class="askbox" id="askBox" hidden></div>
+<div class="toast" id="toast"></div>
+
+<script>
+// Bridge to WASDLauncher.exe. Page to exe: text "command\narg\narg...". Exe to page: JSON objects with a "type" field.
+const host = window.chrome && window.chrome.webview;
+const send = (...parts) => host && host.postMessage(parts.join('\n'));
+const editId = location.hash.startsWith('#edit=') ? decodeURIComponent(location.hash.slice(6)) : '';   // one bookmark's settings alone, over its open site
+const only = location.hash === '#settings' || !!editId;   // the settings alone, shown over an open site
+if (only) document.documentElement.classList.add('only');
+
+let bookmarks = [];          // [{id, title, url, file, src, added, used, group}]
+let groups = [];             // [{id, name}], a bookmark is in one group or in none
+let group = localStorage.group || '';   // the open tab: a group id, '' = all bookmarks
+const picked = new Set();    // ids of the selected bookmarks
+let shown = [], pickAsk = false;        // ids of the cards on the screen, and the delete question in the selection bar
+let groupEdit = null, groupMenu = null, tabsBusy = false;   // group being named ('new' or an id), 'menu' or 'ask' on the open tab
+let sort = ['recent', 'name', 'custom'].includes(localStorage.sort) ? localStorage.sort : 'custom', openMenu = null, confirmId = null;
+let dragEl = null, dragMoved = 0, renderLater = false;
+let fresh = false, intro = false;   // animate a just-opened menu or form, and the cards on the first render only
+const busy = new Set();      // ids whose picture is being fetched
+const failed = new Set();    // ids whose fetch failed this session
+const retried = new Set();   // ids whose picture failed to show once
+const queue = [];            // [{id, mode}]
+let running = 0;
+const MAX_PARALLEL = 10;
+
+const $ = s => document.querySelector(s);
+const hostOf = u => { try { return new URL(u).host; } catch { return u; } };
+const siteOf = u => { try { return new URL(u).origin; } catch { return ''; } };
+// deleted bookmarks: the launcher drops their data, and the site's data when no bookmark of the site is left
+const forget = gone => { const left = new Set(bookmarks.map(b => siteOf(b.url))); for (const b of gone) send('forget', b.id, left.has(siteOf(b.url)) ? '0' : '1', b.url); };
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function ago(t) {
+  if (!t) return '';
+  const m = Math.round((Date.now() - t) / 60e3);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60); if (h < 24) return `${h} h ago`;
+  const d = Math.round(h / 24); return d === 1 ? 'yesterday' : `${d} d ago`;
+}
+const save = () => send('save', JSON.stringify({ groups, bookmarks }, null, 2));
+
+
+const cardHtml = new Map();   // id -> the card's markup as last rendered
+addEventListener('pointermove', () => { for (const c of document.querySelectorAll('.card.hot')) c.classList.remove('hot'); });
+function render() {
+  if (dragEl) { renderLater = true; return; }   // rebuilding the grid would drop the dragged card
+  const q = $('#q').value.trim().toLowerCase();
+  let list = bookmarks.filter(b => !group || b.group === group).filter(b => !q || b.title.toLowerCase().includes(q) || b.url.toLowerCase().includes(q));
+  if (sort !== 'custom') list.sort(sort === 'name' ? (a, b) => a.title.localeCompare(b.title, 'en') : (a, b) => (b.used || b.added) - (a.used || a.added));
+  $('#grid').classList.toggle('intro', intro);
+  shown = list.map(b => b.id);
+  for (const id of [...picked]) if (!shown.includes(id)) picked.delete(id);
+  const cards = list.map((b, i) => {
+    const ph = esc(hostOf(b.url).replace(/^www\./, '').slice(0, 2).toUpperCase());
+    return `<article class="card${picked.has(b.id) ? ' picked' : ''}" data-id="${b.id}"${sort === 'custom' && !q ? ' data-drag draggable="true"' : ''} style="--i:${Math.min(i, 12)}">
+      <button class="pick" data-act="pick" role="checkbox" aria-checked="${picked.has(b.id)}" aria-label="Select ${esc(b.title)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
+      <button class="thumb" data-act="open" aria-label="Open ${esc(b.title)}">
+        ${b.file ? `<img src="/thumbs/${encodeURIComponent(b.file)}?v=${b.v || 0}" alt="" loading="lazy" draggable="false" data-id="${b.id}">` : `<span class="ph">${ph}</span>`}
+        ${busy.has(b.id) ? '<span class="spin" aria-hidden="true"></span>' : ''}
+      </button>
+      <div class="body">
+        <h3 title="${esc(b.title)}">${esc(b.title)}</h3>
+        <button class="more" data-act="menu" aria-label="Actions" aria-expanded="${openMenu === b.id}"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></button>
+        <span class="host" title="${esc(b.url)}">${esc(hostOf(b.url))}</span>
+        <span class="when">${ago(b.used)}</span>
+      </div>
+    </article>`;
+  });
+  // The same cards in the same order: only the changed ones are replaced, the rest keep their state (hover, animation).
+  const grid = $('#grid'), old = [...grid.children];
+  const hot = grid.querySelector('.card:hover, .card.hot'), hotId = hot && hot.dataset.id;
+  if (list.length && old.length === list.length && old.every((el, i) => el.dataset.id === list[i].id))
+    old.forEach((el, i) => { if (cardHtml.get(list[i].id) !== cards[i]) el.outerHTML = cards[i]; });
+  else grid.innerHTML = list.length ? cards.join('') : `<div class="empty">${q ? 'Nothing found' : 'No bookmarks'}</div>`;
+  cardHtml.clear(); list.forEach((b, i) => cardHtml.set(b.id, cards[i]));
+  const now = hotId && grid.querySelector(`.card[data-id="${hotId}"]`);
+  if (now && now !== hot) now.classList.add('hot');   // a replaced card under the mouse looks hovered at once, without the hover animation
+  tabs();
+  overlays();
+  selbar();
+}
+
+// Selection: the checkbox on a card. A bar with actions shows while something is selected.
+let confirmKind = 'del';     // the question on a card: delete it, or clear its site's cache and data
+const clrSel = new Set();    // what to clear: cache, data
+const clearChecks = () => `<div class="checks">${['cache', 'data'].map(k => `<label class="check"><input type="checkbox" data-clr="${k}"${clrSel.has(k) ? ' checked' : ''}><span>${k === 'cache' ? 'Cache' : 'Data'}</span></label>`).join('')}</div>`;
+document.addEventListener('change', e => {
+  const k = e.target.dataset && e.target.dataset.clr; if (!k) return;
+  e.target.checked ? clrSel.add(k) : clrSel.delete(k);
+  const btn = e.target.closest('.confirm, .selbar').querySelector('[data-act="clr"], [data-sel="clr"]');
+  if (btn) btn.disabled = !clrSel.size;
+});
+// Cache and data belong to a site: one request for each site of the list.
+function clearSites(list) {
+  const what = [...clrSel].join(','); if (!what) return;
+  for (const o of new Set(list.map(b => { try { return new URL(b.url).origin; } catch { return ''; } }))) if (o) send('clear', what, o + '/');
+  clrSel.clear(); toast('Cleared');
+}
+function selbar() {
+  const n = picked.size, bar = $('#selbar');
+  $('#grid').classList.toggle('picking', n > 0); document.body.classList.toggle('picking', n > 0);
+  bar.classList.toggle('show', n > 0);
+  if (!n) { pickAsk = false; return; }
+  bar.innerHTML = pickAsk === 'clear'
+    ? `${clearChecks()}<button class="btn danger" data-sel="clr"${clrSel.size ? '' : ' disabled'}>Clear</button><button class="btn" data-sel="keep">Cancel</button>`
+    : pickAsk
+    ? `<span class="cnt">Delete ${n} ${n === 1 ? 'bookmark' : 'bookmarks'}?</span><button class="btn danger" data-sel="del">Delete</button><button class="btn" data-sel="keep">Cancel</button>`
+    : `<span class="cnt">${n} selected</span>
+       <button class="btn ghost" data-sel="all"${n === shown.length ? ' disabled' : ''}>Select all</button>`
+      + (groups.length ? `<select id="selMove" aria-label="Move to group"><option value="">Move to</option><option value="-">No group</option>${groups.map(g => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}</select>` : '')
+      + `<button class="btn ghost" data-sel="cover">Update covers</button>
+       <button class="btn ghost" data-sel="askclr">Clear data</button>
+       <button class="btn ghost del" data-sel="ask">Delete</button>
+       <button class="btn icon ghost" data-sel="clear" aria-label="Clear selection"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
+}
+function pick(id, on) {
+  on ? picked.add(id) : picked.delete(id);
+  const card = document.querySelector(`#grid .card[data-id="${id}"]`);
+  if (card) { card.classList.toggle('picked', on); card.querySelector('.pick').setAttribute('aria-checked', on); }
+}
+const pickedList = () => bookmarks.filter(b => picked.has(b.id));
+$('#selbar').addEventListener('click', e => {
+  const t = e.target.closest('[data-sel]'); if (!t) return;
+  const act = t.dataset.sel, list = pickedList();
+  if (act === 'all') { for (const id of shown) pick(id, true); }
+  else if (act === 'clear') { for (const id of [...picked]) pick(id, false); }
+  else if (act === 'ask') pickAsk = true;
+  else if (act === 'askclr') { pickAsk = 'clear'; clrSel.clear(); }
+  else if (act === 'clr') { clearSites(list); picked.clear(); pickAsk = false; render(); return; }
+  else if (act === 'keep') pickAsk = false;
+  else if (act === 'cover') { picked.clear(); for (const b of list) { failed.delete(b.id); requestPicture(b.id, 'refresh'); } render(); return; }
+  else if (act === 'del') {
+    for (const b of list) if (b.file) send('del', b.file);
+    bookmarks = bookmarks.filter(b => !picked.has(b.id)); picked.clear(); pickAsk = false; save(); forget(list);
+    toast(`Deleted ${list.length}`); render(); return;
+  }
+  selbar();
+});
+$('#selbar').addEventListener('change', e => {
+  if (e.target.id !== 'selMove' || !e.target.value) return;
+  const g = groups.find(x => x.id === e.target.value), list = pickedList();
+  for (const b of list) { if (g) b.group = g.id; else delete b.group; }
+  picked.clear(); save(); toast(g ? `Moved to ${g.name}` : 'Removed from groups'); render();
+});
+
+// The row of groups above the grid: All, the groups, a button for a new one.
+// Menu icons: path data for a 24 x 24 box, drawn as lines.
+const ICON = {
+  window: 'M 5 4 H 19 C 20.1 4 21 4.9 21 6 V 18 C 21 19.1 20.1 20 19 20 H 5 C 3.9 20 3 19.1 3 18 V 6 C 3 4.9 3.9 4 5 4 Z M 3 9 H 21',
+  browse: 'M 14 4 H 20 V 10 M 20 4 L 11 13 M 18 14 V 18 C 18 19.1 17.1 20 16 20 H 6 C 4.9 20 4 19.1 4 18 V 8 C 4 6.9 4.9 6 6 6 H 10',
+  copy: 'M 10 8 H 18 C 19.1 8 20 8.9 20 10 V 18 C 20 19.1 19.1 20 18 20 H 10 C 8.9 20 8 19.1 8 18 V 10 C 8 8.9 8.9 8 10 8 Z M 16 8 V 6 C 16 4.9 15.1 4 14 4 H 6 C 4.9 4 4 4.9 4 6 V 14 C 4 15.1 4.9 16 6 16 H 8',
+  edit: 'M 4 20 H 8 L 19 9 L 15 5 L 4 16 Z M 13 7 L 17 11',
+  cover: 'M 5 4 H 19 C 20.1 4 21 4.9 21 6 V 18 C 21 19.1 20.1 20 19 20 H 5 C 3.9 20 3 19.1 3 18 V 6 C 3 4.9 3.9 4 5 4 Z M 3 17 L 8.5 11.5 L 14 17 M 12.5 15.5 L 15.5 12.5 L 21 18 M 14.1 8.5 C 14.1 7.73 14.73 7.1 15.5 7.1 C 16.27 7.1 16.9 7.73 16.9 8.5 C 16.9 9.27 16.27 9.9 15.5 9.9 C 14.73 9.9 14.1 9.27 14.1 8.5 Z',
+  desk: 'M 5 4 H 19 C 20.1 4 21 4.9 21 6 V 14 C 21 15.1 20.1 16 19 16 H 5 C 3.9 16 3 15.1 3 14 V 6 C 3 4.9 3.9 4 5 4 Z M 8 20 H 16 M 12 16 V 20',
+  start: 'M 4 4 H 10.5 V 10.5 H 4 Z M 13.5 4 H 20 V 10.5 H 13.5 Z M 4 13.5 H 10.5 V 20 H 4 Z M 13.5 13.5 H 20 V 20 H 13.5 Z',
+  clear: 'M 20 20 H 9 L 4 15 C 3.2 14.2 3.2 13 4 12.2 L 12.2 4 C 13 3.2 14.2 3.2 15 4 L 20 9 C 20.8 9.8 20.8 11 20 11.8 L 11.8 20 M 8 8.2 L 15.8 16',
+  trash: 'M 4 7 H 20 M 9 7 V 5 C 9 4.4 9.4 4 10 4 H 14 C 14.6 4 15 4.4 15 5 V 7 M 6 7 L 7 19 C 7 19.6 7.5 20 8 20 H 16 C 16.5 20 17 19.6 17 19 L 18 7 M 10 11 V 16 M 14 11 V 16',
+};
+const ic = name => `<svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON[name]}"/></svg>`;
+const DOTS = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>';
+function tabs() {
+  const old = $('#tabs .tabform'), typed = old && old.dataset.g === groupEdit ? old.querySelector('input').value : null;
+  const form = (id, name) => `<form class="tabform" data-g="${esc(id)}"><input value="${esc(name)}" maxlength="40" placeholder="Group name" aria-label="Group name" autocomplete="off"></form>`;
+  let h = `<span class="tabwrap${group ? '' : ' on'}"><button class="tab" data-g="" aria-pressed="${!group}"><span class="name">All</span><span class="n">${bookmarks.length}</span></button></span>`;
+  for (const g of groups) {
+    if (groupEdit === g.id) { h += form(g.id, g.name); continue; }
+    const on = group === g.id;
+    h += `<span class="tabwrap${on ? ' on' : ''}" data-g="${esc(g.id)}" draggable="true"><button class="tab" data-g="${esc(g.id)}" aria-pressed="${on}" title="${esc(g.name)}"><span class="name">${esc(g.name)}</span><span class="n">${bookmarks.filter(b => b.group === g.id).length}</span></button>`
+      + (on ? `<button class="tabmore" data-gact="menu" aria-label="Group actions" aria-expanded="${!!groupMenu}">${DOTS}</button>` : '')
+      + (on && groupMenu === 'menu' ? `<div class="gpop"><button data-gact="rename">${ic('edit')}Rename</button><button data-gact="ask" class="del">${ic('trash')}Delete</button></div>` : '')
+      + (on && groupMenu === 'ask' ? `<div class="gpop"><p>Delete "${esc(g.name)}"?</p><div class="checks"><label class="check"><input type="checkbox" id="gWith"><span>Delete its bookmarks too</span></label></div><div class="row"><button class="btn danger" data-gact="del">Delete</button><button class="btn" data-gact="keep">Cancel</button></div></div>` : '')
+      + `</span>`;
+  }
+  h += groupEdit === 'new' ? form('new', '') : `<button class="tab plus" data-gact="new" aria-label="New group"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>`;
+  tabsBusy = true; $('#tabs').innerHTML = h;
+  const i = $('#tabs .tabform input');
+  if (i) { i.focus(); if (typed === null) i.select(); else i.value = typed; }
+  tabsBusy = false;
+  fitSort();
+}
+// The sort buttons stand in the row of the groups while they fit there in one line. Otherwise a button opens them.
+let segWidth = 0;
+function fitSort() {
+  const head = $('.head'), seg = $('.seg'), kids = [...$('#tabs').children].filter(k => !k.classList.contains('gpop'));
+  if (seg.offsetWidth) segWidth = seg.getBoundingClientRect().width;
+  const gap = parseFloat(getComputedStyle(head).columnGap) || 0;
+  const need = kids.reduce((w, k) => w + k.getBoundingClientRect().width, 0) + 4 * Math.max(0, kids.length - 1) + gap + segWidth;
+  const button = need + 2 > head.getBoundingClientRect().width;
+  if (button === document.body.classList.contains('sortbtn')) return;
+  document.body.classList.toggle('sortbtn', button);
+  if (!button) { document.body.classList.remove('sorting'); $('#sortBtn').setAttribute('aria-expanded', false); }
+}
+new ResizeObserver(fitSort).observe($('.head'));
+let footNeed = 0;   // the width at which the keys and the link take one row
+function fitFoot() {
+  const foot = $('.status'), keys = foot.querySelector('span');
+  if (!footNeed) {
+    document.body.classList.remove('nofoot');
+    keys.style.cssText = 'flex: none; white-space: nowrap;';
+    footNeed = keys.getBoundingClientRect().width + foot.querySelector('.site').getBoundingClientRect().width + $('#ver').getBoundingClientRect().width + 34 + 48;
+    keys.style.cssText = '';
+  }
+  document.body.classList.toggle('nofoot', innerWidth < footNeed || innerHeight < 520);
+}
+addEventListener('resize', fitFoot);
+document.fonts.ready.then(() => { footNeed = 0; fitFoot(); });
+fitFoot();
+function commitGroup(f) {
+  if (!groupEdit || tabsBusy) return;
+  const id = f.dataset.g, name = f.querySelector('input').value.trim();
+  groupEdit = null;
+  if (name && groups.some(g => g.id !== id && g.name.toLowerCase() === name.toLowerCase())) toast('Group already exists');
+  else if (name) {
+    if (id === 'new') { const g = { id: 'g' + Date.now().toString(36), name }; groups.push(g); group = localStorage.group = g.id; }
+    else { const g = groups.find(x => x.id === id); if (g) g.name = name; }
+    save();
+  }
+  render();
+}
+$('#tabs').addEventListener('click', e => {
+  const t = e.target.closest('[data-gact], .tab'); if (!t) return;
+  const act = t.dataset.gact;
+  if (!act && e.target.closest('.gpop')) return;
+  if (act === 'new') { groupEdit = 'new'; groupMenu = null; }
+  else if (act === 'menu') groupMenu = groupMenu ? null : 'menu';
+  else if (act === 'rename') { groupEdit = group; groupMenu = null; }
+  else if (act === 'ask') groupMenu = 'ask';
+  else if (act === 'keep') groupMenu = null;
+  else if (act === 'del') {   // the bookmarks stay, without a group, unless they are to go too
+    if ($('#gWith') && $('#gWith').checked) {
+      const gone = bookmarks.filter(b => b.group === group);
+      bookmarks = bookmarks.filter(b => b.group !== group);
+      for (const b of gone) picked.delete(b.id);
+      forget(gone);
+    }
+    for (const b of bookmarks) if (b.group === group) delete b.group;
+    groups = groups.filter(g => g.id !== group); group = localStorage.group = ''; groupMenu = null;
+    save(); toast('Group deleted'); render(); return;
+  }
+  else { group = localStorage.group = t.dataset.g; groupMenu = openMenu = confirmId = null; picked.clear(); render(); return; }
+  tabs();
+});
+$('#tabs').addEventListener('submit', e => { e.preventDefault(); commitGroup(e.target); });
+$('#tabs').addEventListener('focusout', e => { if (e.target.closest('.tabform')) commitGroup(e.target.closest('.tabform')); });
+
+// The card menu and the delete question go into the existing card without rebuilding the grid.
+function overlays() {
+  document.querySelectorAll('#grid .menu, #grid .confirm').forEach(e => e.remove());
+  document.querySelectorAll('#grid .more').forEach(m => m.setAttribute('aria-expanded', m.closest('.card').dataset.id === openMenu));
+  const fr = fresh ? ' fresh' : ''; fresh = false;
+  const id = openMenu || confirmId;
+  const b = bookmarks.find(x => x.id === id);
+  const card = b && document.querySelector(`#grid .card[data-id="${b.id}"]`);
+  if (!card) return;
+  card.insertAdjacentHTML('beforeend', openMenu ? `<div class="menu${fr}">
+        <button data-act="window">${ic('window')}Open in new window</button>
+        <button data-act="browse">${ic('browse')}Open in browser</button>
+        <button data-act="copy">${ic('copy')}Copy address</button><hr>
+        <button data-act="edit">${ic('edit')}Edit</button>
+        <button data-act="cover">${ic('cover')}Update cover</button><hr>
+        <button data-act="desk">${ic('desk')}Add to desktop</button>
+        <button data-act="start">${ic('start')}Add to Start menu</button><hr>
+        <button data-act="askclr">${ic('clear')}Clear data</button>
+        <button data-act="ask" class="del">${ic('trash')}Delete</button></div>`
+    : confirmKind === 'clear' ? `<div class="confirm${fr}">${clearChecks()}
+        <div class="row"><button class="btn danger" data-act="clr"${clrSel.size ? '' : ' disabled'}>Clear</button><button class="btn" data-act="keep">Cancel</button></div></div>`
+    : `<div class="confirm${fr}">
+        <p>Delete "${esc(b.title)}"?</p>
+        <div class="row"><button class="btn danger" data-act="del">Delete</button><button class="btn" data-act="keep">Cancel</button></div></div>`);
+  if (openMenu) {   // no room above within the card: open the menu downwards if the window has room
+    const m = card.querySelector('.menu');
+    if (m.getBoundingClientRect().top < card.getBoundingClientRect().top) { m.classList.add('down'); if (m.getBoundingClientRect().bottom > innerHeight) m.classList.remove('down'); }
+  }
+}
+
+let toastT;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600); }
+
+// Picture fetching: the exe saves og:image or a Cloudflare screenshot to data\thumbs\.
+function requestPicture(id, mode) {
+  if (busy.has(id) || queue.some(q => q.id === id)) return;
+  failed.delete(id);
+  queue.push({ id, mode });
+  pump(); render();
+}
+function pump() {
+  while (running < MAX_PARALLEL && queue.length) {
+    const { id, mode } = queue.shift();
+    const b = bookmarks.find(x => x.id === id); if (!b) continue;
+    running++; busy.add(id);
+    send('thumb', id, mode, b.url);
+  }
+}
+// Rename the shortcuts of a renamed bookmark.
+function retitle(b, title) {
+  if (!title || title === b.title) return;
+  b.title = title; send('rename', b.id, title);
+}
+// Manifest data (name, theme_color, start_url for a bookmark that came by a link) goes into the bookmark once.
+function applyApp(b, a) {
+  if (!a || typeof a !== 'object' || b.app) return;
+  b.app = 1;
+  if (b.link) {   // came by a link: use the site's own start address
+    delete b.link;
+    try {
+      const s = new URL(a.start), u = new URL(b.url), scope = a.scope ? new URL(a.scope) : new URL('.', s);
+      if (/^https?:$/.test(s.protocol) && s.origin === u.origin && u.href.startsWith(scope.href) && !bookmarks.some(x => x !== b && x.url === s.href)) b.url = s.href;
+    } catch {}
+  }
+  const name = String(a.name || a.short || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  if (name && b.autoTitle) { retitle(b, name); delete b.autoTitle; }
+  if (a.theme) {
+    const c = document.createElement('canvas').getContext('2d');
+    c.fillStyle = '#010203'; c.fillStyle = String(a.theme);
+    if (/^#[0-9a-f]{6}$/.test(c.fillStyle) && c.fillStyle !== '#010203') b.theme = c.fillStyle;
+  }
+}
+function onApp(m) {
+  const b = bookmarks.find(x => x.id === m.id);
+  if (!b) return;
+  if (m.app) applyApp(b, m.app);
+  if (m.title && b.autoTitle) { retitle(b, m.title); delete b.autoTitle; }
+  save(); render();
+}
+function onThumb(m) {
+  running = Math.max(0, running - 1); busy.delete(m.id);
+  const b = bookmarks.find(x => x.id === m.id);
+  if (b) {
+    if (m.app) applyApp(b, m.app);   // the manifest's name comes before the page's title
+    if (m.ok) {
+      b.file = m.file; b.src = m.src; b.v = Date.now(); retried.delete(b.id);
+      if (m.title && b.autoTitle) { retitle(b, m.title); delete b.autoTitle; }
+    } else {
+      failed.add(b.id);
+      if (m.title && b.autoTitle) { retitle(b, m.title); delete b.autoTitle; }
+      if (m.manual) toast('Image failed to load');
+    }
+    save();
+  } else if (m.ok && m.file) {
+    send('del', m.file);  // bookmark was deleted while its picture was loading
+  }
+  pump(); render();
+}
+
+document.addEventListener('load', e => { if (e.target.tagName === 'IMG' && e.target.dataset.id) retried.delete(e.target.dataset.id); }, true);
+// A picture file vanished from data\thumbs\: fetch it again, once per session.
+document.addEventListener('error', e => {
+  const img = e.target;
+  if (img.tagName !== 'IMG' || !img.dataset.id) return;
+  const b = bookmarks.find(x => x.id === img.dataset.id);
+  if (!b || !b.file || busy.has(b.id)) return;
+  if (!retried.has(b.id)) { retried.add(b.id); setTimeout(() => { b.v = Date.now(); render(); }, 700); return; }   // one more try, the file may be mid-write
+  if (!failed.has(b.id)) { b.file = null; b.src = null; save(); requestPicture(b.id, 'auto'); }
+}, true);
+
+function onState(m) {
+  if (m.version) { $('#ver').textContent = 'v' + m.version; footNeed = 0; fitFoot(); }
+  let broken = false;
+  // bookmarks.json: {groups, bookmarks}. An older file is the bare list of bookmarks.
+  try {
+    const d = m.bookmarks ? JSON.parse(m.bookmarks) : [];
+    bookmarks = Array.isArray(d) ? d : d && d.bookmarks; groups = Array.isArray(d) ? [] : d && d.groups || [];
+    if (!Array.isArray(bookmarks) || !Array.isArray(groups)) throw 0;
+  }
+  catch { bookmarks = []; groups = []; broken = true; toast('Bookmark list is corrupted'); }
+  bookmarks = bookmarks.filter(b => b && typeof b.id === 'string' && typeof b.url === 'string');
+  for (const b of bookmarks) { b.title = String(b.title || hostOf(b.url)); delete b.display; }
+  groups = groups.filter(g => g && typeof g.id === 'string' && g.id && typeof g.name === 'string' && g.name);
+  for (const b of bookmarks) if ('group' in b && !groups.some(g => g.id === b.group)) delete b.group;
+  if (!groups.some(g => g.id === group)) group = '';
+  lastPage = m.last || {};
+  if (m.first && !only) {   // no bookmarks.json yet: the launcher's own list is offered, this once
+    save();
+    quietFetch = true; send('fetch', FIRST_LIST);
+  }
+  const files = new Set(m.thumbs || []);
+  const byId = new Map();
+  for (const f of files) byId.set(f.replace(/\.[^.]+$/, ''), f);
+  for (const b of bookmarks) {
+    if (!only && b.file && !files.has(b.file)) b.file = null;   // the settings alone are not told the files
+    if (!b.file && byId.has(b.id)) { b.file = byId.get(b.id); b.src = b.src || 'meta'; }
+  }
+  // Frames taken from running games (automatic or F9) since the last visit.
+  for (const line of m.covers || []) {   // "id" = a frame of the game, "id <tab> meta <tab> file" = the page's og:image
+    const [id, src, file] = line.split('\t');
+    const b = bookmarks.find(x => x.id === id);
+    if (b) { b.file = file || id + '.png'; b.src = src || 'game'; b.v = Date.now(); files.add(b.file); }
+  }
+  for (const line of m.apps || []) {   // "id <tab> what the manifest says", read while the site was open
+    const at = line.indexOf('\t'), b = bookmarks.find(x => x.id === line.slice(0, at));
+    if (b) try { applyApp(b, JSON.parse(line.slice(at + 1))); } catch {}
+  }
+  if ((m.covers || []).length || (m.apps || []).length) save();
+  // Pictures that no bookmark uses any more.
+  const used = new Set(bookmarks.map(b => b.file).filter(Boolean));
+  if (!broken) for (const f of files) if (!used.has(f)) send('del', f);   // keep the covers when the list is unreadable
+  savedFlags = m.savedFlags || '';
+  // Flags given on the command line: the part of the full list after the saved ones.
+  const all = m.flags || '';
+  const flat = savedFlags.replace(/\n/g, ' ');
+  const cmd = (all.startsWith(flat) ? all.slice(flat.length) : all).trim();
+  $('#cmdFlags').textContent = cmd; $('#cmdField').hidden = !cmd;
+  onNotes(m.notes); notify = m.notify || 'app'; theme = m.theme || 'system'; send('subs', 'list');
+  opts = { autostart: !!m.autostart, startmin: !!m.startmin, tray: !!m.tray, newwin: !!m.newwin, minopen: !!m.minopen, updates: !!m.updates };
+  if (editId) { const b = bookmarks.find(x => x.id === editId); if (b) openBookmark(b); else send('closeSettings'); }
+  else if (only) openSettings();
+  intro = true;
+  for (const b of bookmarks) if (!b.file) requestPicture(b.id, 'auto');
+  render();
+  setTimeout(() => intro = false, 50);
+  const first = m.start && bookmarks.find(b => b.id === m.start);   // the launcher was started from this bookmark's shortcut
+  if (first) { first.used = Date.now(); save(); render(); }
+}
+
+if (host) {
+  host.addEventListener('message', e => {
+    const m = e.data;
+    if (m.type === 'state') onState(m);
+    else if (m.type === 'unread') setTimeout(() => send('load'), 1000);   // the list is held by another program
+    else if (m.type === 'thumb') onThumb(m);
+    else if (m.type === 'app') onApp(m);
+    else if (m.type === 'link') onLink(m.link);
+    else if (m.type === 'settings') openSettings();
+    else if (m.type === 'refresh') send('load');   // another launcher window changed the settings or the bookmarks
+    else if (m.type === 'exported') toast(m.ok ? 'Exported' : 'Could not save the file');
+    else if (m.type === 'fetched') { const quiet = quietFetch; quietFetch = false; if (m.ok) importText(m.text, quiet); else if (!quiet) toast('Could not load the list'); }
+    else if (m.type === 'notes') onNotes(m.notes);
+    else if (m.type === 'subs') onSubs(m.subs);
+    else if (m.type === 'shortcut') toast(!m.ok ? 'Could not make the shortcut' : m.where === 'start' ? 'Added to the Start menu' : 'Added to the desktop');
+  });
+  send('load', only ? 'settings' : '');
+  // Window title bar and border take the page colors, also when Windows switches light/dark.
+  const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+  const sendTheme = () => {
+    const css = getComputedStyle(document.documentElement);
+    send('theme', css.getPropertyValue('--bg').trim(), css.getPropertyValue('--fg').trim(), darkQuery.matches ? 'dark' : 'light');
+  };
+  sendTheme();
+  darkQuery.addEventListener('change', sendTheme);
+} else {
+  $('#grid').innerHTML = '';
+}
+
+let lastPage = {};   // bookmark id -> the page it was left on, kept by the launcher
+function launch(b) {
+  b.used = Date.now(); save();
+  if (opts.newwin) { send('window', b.id); render(); return; }   // each bookmark in a window of its own
+  send('play', b.id, b.file ? b.src : 'none', b.theme || '', b.app ? '0' : '1', b.win ? '1' : '0', b.last ? '1' : '0', b.nofs ? '1' : '0', b.bg ? '1' : '0', b.tray || 'd');
+  document.body.classList.add('leaving');
+  const to = b.last && /^https?:\/\//.test(lastPage[b.id] || '') ? lastPage[b.id] : b.url;
+  setTimeout(() => location.href = to, 140);
+}
+addEventListener('pageshow', () => document.body.classList.remove('leaving'));
+
+$('#grid').addEventListener('click', e => {
+  const btn = e.target.closest('[data-act]'); if (!btn) return;
+  const card = btn.closest('.card'); const b = bookmarks.find(x => x.id === card.dataset.id); if (!b) return;
+  const act = btn.dataset.act;
+  e.preventDefault();
+  if (act === 'menu') { openMenu = openMenu === b.id ? null : b.id; confirmId = null; fresh = true; overlays(); return; }
+  else if (act === 'pick' || act === 'open' && picked.size) { openMenu = confirmId = null; pick(b.id, !picked.has(b.id)); overlays(); selbar(); return; }
+  else if (act === 'open') { launch(b); return; }
+  else if (act === 'cover') { openMenu = null; failed.delete(b.id); requestPicture(b.id, 'refresh'); return; }   // site image, else a screenshot. Any mode but 'auto' reports a failure.
+  else if (act === 'window') { openMenu = null; overlays(); send('window', b.id); return; }
+  else if (act === 'copy' || act === 'browse') { openMenu = null; overlays(); send(act, b.url); if (act === 'copy') toast('Copied'); return; }
+  else if (act === 'edit') { openMenu = null; overlays(); openBookmark(b); return; }
+  else if (act === 'desk' || act === 'start') { openMenu = null; overlays(); send('shortcut', act === 'desk' ? 'desktop' : 'start', b.id, b.file || '', b.url, b.title); return; }
+  else if (act === 'ask' || act === 'askclr') { openMenu = null; confirmId = b.id; confirmKind = act === 'ask' ? 'del' : 'clear'; clrSel.clear(); fresh = true; overlays(); return; }
+  else if (act === 'clr') { confirmId = null; overlays(); clearSites([b]); return; }
+  else if (act === 'keep') { confirmId = null; overlays(); return; }
+  else if (act === 'del') {
+    if (b.file) send('del', b.file);
+    bookmarks = bookmarks.filter(x => x !== b); confirmId = null; save(); forget([b]);
+    toast('Deleted');
+  }
+  render();
+});
+function openBookmark(b) {
+  const f = $('#bmForm');
+  f.dataset.id = b.id;
+  $('#bmTitle').value = b.title; $('#bmUrl').value = b.url; $('#bmUrl').classList.remove('bad');
+  $('#bmGroupField').hidden = !groups.length;
+  $('#bmGroup').innerHTML = '<option value="">No group</option>' + groups.map(g => `<option value="${esc(g.id)}"${b.group === g.id ? ' selected' : ''}>${esc(g.name)}</option>`).join('');
+  $('#bmWin').checked = !!b.win; $('#bmLast').checked = !!b.last; $('#bmNoFs').checked = !!b.nofs; $('#bmBg').checked = !!b.bg; $('#bmTray').value = b.tray || '';
+  $('#bmDrawer').classList.add('open'); $('#scrim').classList.add('open');
+  $('#bmTitle').focus({ preventScroll: true }); $('#bmTitle').select();
+}
+function closeBookmark() {
+  if (!$('#bmDrawer').classList.contains('open')) return;
+  $('#bmDrawer').classList.remove('open'); $('#scrim').classList.remove('open');
+}
+const leaveEdit = () => { if (editId) send('closeSettings'); };
+$('#bmClose').addEventListener('click', () => { closeBookmark(); leaveEdit(); });
+$('#bmCancel').addEventListener('click', () => { closeBookmark(); leaveEdit(); });
+$('#bmForm').addEventListener('input', e => e.target.classList.remove('bad'));
+$('#bmForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const b = bookmarks.find(x => x.id === e.target.dataset.id);
+  if (!b) { closeBookmark(); render(); leaveEdit(); return; }
+  const title = e.target.elements.title.value.trim(), field = e.target.elements.url;
+  let raw = field.value.trim(), u;
+  if (raw && !/^[a-z]+:\/\//i.test(raw)) raw = 'https://' + raw;
+  try { u = new URL(raw); if (!/^https?:$/.test(u.protocol)) throw 0; }
+  catch { field.classList.add('bad'); field.focus(); return; }
+  if (bookmarks.some(x => x !== b && x.url === u.href)) { toast('Already bookmarked'); field.focus(); return; }
+  const moved = u.host !== hostOf(b.url), readdressed = u.href !== b.url;
+  if (title && title !== b.title) { retitle(b, title); delete b.autoTitle; }
+  b.url = u.href;
+  const sel = e.target.elements.group;
+  if (sel) { if (sel.value) b.group = sel.value; else delete b.group; }
+  if ($('#bmWin').checked) b.win = 1; else delete b.win;
+  if ($('#bmLast').checked) b.last = 1; else delete b.last;
+  if ($('#bmNoFs').checked) b.nofs = 1; else delete b.nofs;
+  if ($('#bmBg').checked) b.bg = 1; else delete b.bg;
+  if ($('#bmTray').value) b.tray = $('#bmTray').value; else delete b.tray;
+  if (readdressed) delete lastPage[b.id];
+  send('opts', b.id, b.win ? '1' : '0', b.last ? '1' : '0', readdressed ? '1' : '0', b.nofs ? '1' : '0', b.bg ? '1' : '0', b.tray || 'd');
+  closeBookmark(); save(); render();
+  if (moved && !editId) { failed.delete(b.id); requestPicture(b.id, 'refresh'); }   // another site, the old cover does not fit
+  leaveEdit();
+});
+document.addEventListener('click', e => { if (openMenu && !e.target.closest('.menu, .more')) { openMenu = null; overlays(); } });
+document.addEventListener('click', e => { if (groupMenu && !e.target.closest('.gpop, .tabmore')) { groupMenu = null; tabs(); } });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { openMenu = confirmId = groupEdit = groupMenu = null; closeBookmark(); picked.clear(); pickAsk = false; toggleAdd(false); closeSettings(); render(); }
+});
+
+$('#q').addEventListener('input', render);
+document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => {
+  sort = localStorage.sort = b.dataset.sort; document.querySelectorAll('.seg button').forEach(x => x.setAttribute('aria-pressed', x === b)); render();
+}));
+document.querySelectorAll('.seg button').forEach(x => x.setAttribute('aria-pressed', x.dataset.sort === sort));
+
+// Custom order = the order in bookmarks.json. A dragged card takes the place of the card it is over.
+const grid = $('#grid');
+function slide(move) {
+  const cards = [...grid.querySelectorAll('.card')];
+  const was = new Map(cards.map(c => [c, c.getBoundingClientRect()]));
+  move();
+  for (const c of cards) {
+    const a = was.get(c), n = c.getBoundingClientRect();
+    if (a.left === n.left && a.top === n.top) continue;
+    c.style.transition = 'none'; c.style.transform = `translate(${a.left - n.left}px, ${a.top - n.top}px)`;
+    c.getBoundingClientRect();
+    c.style.transition = 'transform .22s cubic-bezier(.2, .8, .2, 1)'; c.style.transform = '';
+    clearTimeout(c.slideT); c.slideT = setTimeout(() => c.style.transition = '', 260);
+  }
+}
+grid.addEventListener('dragstart', e => {
+  const card = e.target.closest('.card[draggable]'); if (!card) return;
+  dragEl = card; openMenu = confirmId = null; overlays();
+  e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', '');
+  requestAnimationFrame(() => card.classList.add('dragging'));
+});
+grid.addEventListener('dragover', e => {
+  if (!dragEl) return;
+  e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+  const over = e.target.closest('.card');
+  if (!over || over === dragEl || Date.now() - dragMoved < 240) return;
+  const after = dragEl.compareDocumentPosition(over) & Node.DOCUMENT_POSITION_FOLLOWING;
+  dragMoved = Date.now();
+  slide(() => grid.insertBefore(dragEl, after ? over.nextSibling : over));
+});
+document.addEventListener('dragover', e => { if (dragEl) e.preventDefault(); });
+document.addEventListener('drop', e => { if (dragEl) e.preventDefault(); });
+grid.addEventListener('dragend', () => {
+  if (!dragEl) return;
+  dragEl.classList.remove('dragging'); dragEl = null;
+  // The shown cards (one group or all) take their new order in the places they held in the whole list.
+  const order = [...grid.querySelectorAll('.card')].map(c => c.dataset.id), byId = new Map(bookmarks.map(b => [b.id, b]));
+  const slots = bookmarks.map((b, i) => order.includes(b.id) ? i : -1).filter(i => i >= 0);
+  if (slots.length === order.length) order.forEach((id, k) => bookmarks[slots[k]] = byId.get(id));
+  document.querySelectorAll('.tabwrap.drop').forEach(w => w.classList.remove('drop'));
+  save();
+  if (renderLater) { renderLater = false; render(); }
+});
+
+// A group's tab is dragged to another place in the row.
+let tabDrag = null;
+$('#tabs').addEventListener('dragstart', e => {
+  const w = e.target.closest('.tabwrap[data-g]'); if (!w) return;
+  tabDrag = w; groupMenu = null; w.querySelectorAll('.gpop').forEach(x => x.remove());
+  e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', '');
+  requestAnimationFrame(() => w.classList.add('dragging'));
+});
+$('#tabs').addEventListener('dragover', e => {
+  if (!tabDrag) return;
+  e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+  const over = e.target.closest('.tabwrap[data-g]');
+  if (!over || over === tabDrag) return;
+  const r = over.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
+  if ((after ? over.nextSibling : over.previousSibling) !== tabDrag) over.parentNode.insertBefore(tabDrag, after ? over.nextSibling : over);
+});
+document.addEventListener('dragover', e => { if (tabDrag) e.preventDefault(); });
+document.addEventListener('drop', e => { if (tabDrag) e.preventDefault(); });
+$('#tabs').addEventListener('dragend', () => {
+  if (!tabDrag) return;
+  tabDrag = null;
+  const order = [...document.querySelectorAll('#tabs .tabwrap[data-g]')].map(w => w.dataset.g), before = groups.map(g => g.id).join();
+  groups.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  if (groups.map(g => g.id).join() !== before) save();
+  tabs();
+});
+
+// A card dropped on a group's tab moves into that group.
+$('#tabs').addEventListener('dragover', e => {
+  if (!dragEl) return;
+  const w = e.target.closest('.tabwrap[data-g]'), b = bookmarks.find(x => x.id === dragEl.dataset.id);
+  document.querySelectorAll('.tabwrap.drop').forEach(x => x !== w && x.classList.remove('drop'));
+  if (w && b && b.group !== w.dataset.g) w.classList.add('drop');
+});
+$('#tabs').addEventListener('dragleave', e => { if (!e.relatedTarget || !e.relatedTarget.closest || !e.relatedTarget.closest('.tabwrap.drop')) document.querySelectorAll('.tabwrap.drop').forEach(x => x.classList.remove('drop')); });
+$('#tabs').addEventListener('drop', e => {
+  const w = e.target.closest('.tabwrap[data-g]'), b = dragEl && bookmarks.find(x => x.id === dragEl.dataset.id), g = w && groups.find(x => x.id === w.dataset.g);
+  if (!b || !g || b.group === g.id) return;
+  b.group = g.id; renderLater = true; toast(`Moved to ${g.name}`);
+});
+
+// Notifications of the sites: the exe keeps the list, newest first.
+let notes = [], notify = 'app', theme = 'system';
+const noteOpen = () => $('#notePane').classList.contains('open');
+function noteTime(t) {
+  const d = new Date(t), now = new Date(), hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === now.toDateString() ? hm : d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ', ' + hm;
+}
+function onNotes(list) {
+  notes = Array.isArray(list) ? list : [];
+  const fresh = notes.filter(n => !n.read).length;
+  $('#noteCount').textContent = fresh ? (fresh > 99 ? '99+' : fresh) : '';
+  $('#noteClear').hidden = !notes.length || noteTab !== 'list';
+  $('#notes').innerHTML = notes.length ? notes.slice().reverse().map(n =>
+    `<button class="note${n.read ? '' : ' new'}" data-id="${n.id}">${n.icon ? `<img class="pic" src="${esc(n.icon)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<span class="top"><span>${n.site ? `<img src="${esc(n.site)}" alt="" onerror="this.remove()">` : ''}${esc(n.host)}</span><time>${esc(noteTime(n.id))}</time></span><b>${esc(n.title)}</b>${n.body ? `<p>${esc(n.body)}</p>` : ''}</button>`).join('')
+    : '<div class="none">No notifications</div>';
+}
+// ---- the sites allowed to notify: how each one is shown, and a way to drop it ----
+let subs = [], noteTab = 'list', subSure = '';
+const subModes = [['', 'As in Settings'], ['app', 'Launcher'], ['windows', 'Windows'], ['list', 'List only'], ['off', 'Off']];
+function showNoteTab(tab) {
+  noteTab = tab;
+  for (const [id, name] of [['#noteTabList', 'list'], ['#noteTabSubs', 'subs']]) { $(id).classList.toggle('on', tab === name); $(id).setAttribute('aria-pressed', tab === name); }
+  $('#notes').hidden = tab !== 'list'; $('#subs').hidden = tab !== 'subs';
+  $('#noteClear').hidden = !notes.length || tab !== 'list';
+  if (tab === 'subs') { subSure = ''; send('subs', 'list'); renderSubs(); }
+}
+function renderSubs() {
+  $('#subs').innerHTML = subs.map(s =>
+    `<div class="sub" data-origin="${esc(s.origin)}">${s.site ? `<img src="${esc(s.site)}" alt="" onerror="this.remove()">` : ''}<span class="host">${esc(s.host)}</span><select aria-label="Show">${subModes.map(([v, name]) => `<option value="${v}"${v === (s.mode || '') ? ' selected' : ''}>${name}</option>`).join('')}</select>` +
+    (subSure === s.origin ? '<button class="btn ghost sure" data-del="1">Delete?</button>' : '<button class="btn icon ghost" data-del="0" title="Delete" aria-label="Delete"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>') + '</div>').join('') || '<div class="none">No subscriptions</div>';
+}
+function onSubs(list) {
+  subs = Array.isArray(list) ? list : [];
+  renderSubs();
+}
+$('#noteTabList').addEventListener('click', () => showNoteTab('list'));
+$('#noteTabSubs').addEventListener('click', () => showNoteTab('subs'));
+$('#subs').addEventListener('change', e => { const row = e.target.closest('.sub'); if (row && e.target.tagName === 'SELECT') send('subs', 'mode', row.dataset.origin, e.target.value); });
+$('#subs').addEventListener('click', e => {
+  const b = e.target.closest('[data-del]'), row = b && b.closest('.sub');
+  if (!row) return;
+  if (b.dataset.del === '1') { subSure = ''; send('subs', 'delete', row.dataset.origin); } else { subSure = row.dataset.origin; renderSubs(); }
+});
+function toggleNotes(show) {
+  if (show) { closeSettings(); showNoteTab('list'); }
+  else if (noteOpen() && notes.some(n => !n.read)) send('notes', 'seen');   // read once the list was looked at
+  $('#notePane').classList.toggle('open', show); $('#scrim').classList.toggle('open', show);
+  $('#noteBtn').setAttribute('aria-expanded', show);
+}
+$('#noteBtn').addEventListener('click', () => toggleNotes(!noteOpen()));
+$('#noteClose').addEventListener('click', () => toggleNotes(false));
+$('#noteClear').addEventListener('click', () => send('notes', 'clear'));
+$('#notes').addEventListener('click', e => { const b = e.target.closest('.note'); if (b) send('notes', 'open', b.dataset.id); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && noteOpen()) toggleNotes(false); });
+onNotes([]);
+
+let savedFlags = '';
+let opts = { autostart: false, startmin: false, tray: false };   // start with Windows, start minimized, minimize to the tray
+function openSettings() {
+  $('#setFlags').value = savedFlags;
+  $('#setNotify').value = notify; $('#setTheme').value = theme;
+  $('#setAuto').checked = opts.autostart; $('#setMin').checked = opts.startmin; $('#setTray').checked = opts.tray;
+  $('#setMin').disabled = !opts.autostart;
+  $('#setNewWin').checked = opts.newwin; $('#setMinOpen').checked = opts.minopen; $('#setMinOpen').disabled = !opts.newwin; $('#setUpdates').checked = opts.updates;
+  $('#drawer').classList.add('open'); $('#scrim').classList.add('open');
+  $('#setNotify').focus({ preventScroll: true });
+}
+function closeSettings() {
+  $('#drawer').classList.remove('open'); $('#scrim').classList.remove('open');
+  if (only) send('closeSettings');
+}
+document.addEventListener('keydown', e => { if (only && e.key === 'Escape') closeSettings(); });
+$('#setAuto').addEventListener('change', () => { $('#setMin').disabled = !$('#setAuto').checked; });
+$('#setNewWin').addEventListener('change', () => { $('#setMinOpen').disabled = !$('#setNewWin').checked; });
+// Export format, same as an import takes: groups, and each bookmark's address, title and group.
+$('#setExport').addEventListener('click', () => send('export', JSON.stringify({ groups: groups.map(g => ({ id: g.id, name: g.name })),
+  bookmarks: bookmarks.map(b => b.group ? { url: b.url, title: b.title, group: b.group } : { url: b.url, title: b.title }) }, null, 2)));
+// Import from a file: the same list an export writes. Not in the settings shown over a site, the list is the start page's.
+$('#setImport').hidden = only;
+$('#setImport').addEventListener('click', () => { $('#importFile').value = ''; $('#importFile').click(); });
+$('#importFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  let text = ''; try { if (f.size <= 4e6) text = await f.text(); } catch {}
+  closeSettings(); importText(text);
+});
+$('#setClose').addEventListener('click', closeSettings);
+$('#setCancel').addEventListener('click', closeSettings);
+$('#scrim').addEventListener('click', () => { closeBookmark(); closeSettings(); if (noteOpen()) toggleNotes(false); });
+$('#setForm').addEventListener('submit', e => {
+  e.preventDefault();
+  if ($('#setNotify').value !== notify) { notify = $('#setNotify').value; send('notify', notify); }
+  if ($('#setTheme').value !== theme) { theme = $('#setTheme').value; send('scheme', theme); }
+  const o = { autostart: $('#setAuto').checked, startmin: $('#setMin').checked, tray: $('#setTray').checked, newwin: $('#setNewWin').checked, minopen: $('#setMinOpen').checked, updates: $('#setUpdates').checked };
+  if (o.autostart !== opts.autostart || o.startmin !== opts.startmin || o.tray !== opts.tray || o.newwin !== opts.newwin || o.minopen !== opts.minopen || o.updates !== opts.updates) { opts = o; send('options', +o.autostart, +o.startmin, +o.tray, +o.newwin, +o.minopen, +o.updates); }
+  const v = $('#setFlags').value.split('\n').map(l => l.trim()).filter(Boolean).join('\n');
+  if (v === savedFlags) { closeSettings(); return; }
+  $('#setSave').disabled = true;
+  send('flags', v);   // the exe saves them and restarts
+});
+
+// ---- A site or a list of bookmarks from outside: a wasd: link, or a list given to the add form ----
+// wasd://add?url=<address>[&title=<name>]   wasd://import?url=<address of a list>   wasd://import?json=<list>
+// A list is bookmarks.json itself or just [{url, title, group}]. Only the address, the title and the group are taken.
+let ask = null;   // the open question: {kind: 'add', url, title} or {kind: 'import', items}
+function showAsk() {
+  const box = $('#askBox');
+  box.hidden = !ask;
+  if (!ask) { box.innerHTML = ''; return; }
+  box.innerHTML = ask.kind === 'add'
+    ? `<form><p>Add "${esc(ask.title || hostOf(ask.url))}"?</p><small>${esc(ask.url)}</small>
+        <div class="row"><button class="btn primary" type="submit" value="add">Add</button><button class="btn" type="button" value="no">Cancel</button></div></form>`
+    : ask.first ? `<form><svg class="logo" width="48" height="48" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--accent)"/><path d="M7 11l3.2 11L13.4 14l2.6 8 2.6-8 3.2 8L25 11" fill="none" stroke="var(--accent-fg)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <p>Welcome to WASD Launcher</p><span class="lead">Add ${ask.items.length} WebGPU game${ask.items.length === 1 ? '' : 's'} to start with?</span>
+        <div class="row"><button class="btn primary" type="submit" value="add">Add games</button><button class="btn" type="button" value="no">Not now</button></div></form>`
+    : `<form><p>Import ${ask.items.length} bookmark${ask.items.length === 1 ? '' : 's'}?</p>
+        <div class="row"><button class="btn primary" type="submit" value="add">Add</button>${bookmarks.length ? '<button class="btn danger" type="button" value="replace">Replace</button>' : ''}<button class="btn" type="button" value="no">Cancel</button></div></form>`;
+  box.querySelector('button').focus();
+}
+function answerAsk(how) {
+  const a = ask; ask = null; showAsk();
+  if (!a || how === 'no') return;
+  if (a.kind === 'add') {
+    if (bookmarks.some(b => b.url === a.url)) { toast('Already bookmarked'); return; }
+    const b = { id: 'b' + Date.now().toString(36), title: a.title || hostOf(a.url).replace(/^www\./, ''), url: a.url, file: null, src: null, added: Date.now(), used: 0, link: 1 };
+    if (!a.title) b.autoTitle = true;
+    bookmarks.unshift(b); save(); render(); requestPicture(b.id, 'auto');
+    toast('Added');
+    return;
+  }
+  const old = bookmarks, byUrl = new Map(old.map(b => [b.url, b])), now = Date.now(), fresh = [];
+  if (how === 'replace') { bookmarks = []; groups = []; }
+  const groupOf = name => { if (!name) return ''; let g = groups.find(x => x.name.toLowerCase() === name.toLowerCase()); if (!g) { g = { id: 'g' + now.toString(36) + groups.length, name }; groups.push(g); } return g.id; };
+  a.items.forEach((it, i) => {
+    let b = byUrl.get(it.url);
+    if (b && how !== 'replace') return;   // adding: existing bookmarks stay as they are
+    if (!b) { b = { id: 'b' + now.toString(36) + i, title: it.title || hostOf(it.url).replace(/^www\./, ''), url: it.url, file: null, src: null, added: now - i, used: 0 }; if (!it.title) b.autoTitle = true; fresh.push(b); }
+    const g = groupOf(it.group);
+    if (g) b.group = g; else if (how === 'replace') delete b.group;
+    bookmarks.push(b);
+  });
+  if (how === 'replace') {
+    const gone = old.filter(b => !bookmarks.includes(b));
+    for (const b of gone) if (b.file) send('del', b.file);
+    if (!groups.some(g => g.id === group)) group = localStorage.group = '';
+    picked.clear(); save(); forget(gone);
+  } else save();
+  render();
+  for (const b of fresh) requestPicture(b.id, 'auto');
+  toast(fresh.length ? `Added ${fresh.length}` : 'Nothing new in the list');
+}
+$('#askBox').addEventListener('submit', e => { e.preventDefault(); answerAsk('add'); });
+$('#askBox').addEventListener('click', e => { const b = e.target.closest('button[type="button"]'); if (b) answerAsk(b.value); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && ask) answerAsk('no'); });
+const FIRST_LIST = 'https://wasd.fly/wasd-bookmarks.json';   // offered at the very first start
+let quietFetch = false;      // the list being fetched was not asked for by the user: a failure says nothing
+function importText(text, quiet) {
+  let d; try { d = JSON.parse(text); } catch { if (!quiet) toast('Could not read the list'); return; }
+  const list = Array.isArray(d) ? d : d && Array.isArray(d.bookmarks) ? d.bookmarks : [], names = new Map();
+  for (const g of d && Array.isArray(d.groups) ? d.groups : []) if (g && typeof g.id === 'string' && typeof g.name === 'string') names.set(g.id, g.name);
+  const items = [], seen = new Set();
+  for (const x of list.slice(0, 1000)) {
+    let u; try { u = new URL(typeof x === 'string' ? x : x && x.url); if (!/^https?:$/.test(u.protocol)) continue; } catch { continue; }
+    if (seen.has(u.href)) continue;
+    seen.add(u.href);
+    const g = x && typeof x.group === 'string' ? (names.get(x.group) || (names.size ? '' : x.group)) : '';
+    items.push({ url: u.href, title: x && typeof x.title === 'string' ? x.title.replace(/\s+/g, ' ').trim().slice(0, 120) : '', group: g.replace(/\s+/g, ' ').trim().slice(0, 40) });
+  }
+  if (!items.length) { if (!quiet) toast('No bookmarks in the list'); return; }
+  ask = { kind: 'import', items, first: !!quiet }; showAsk();
+}
+function fetchList(url) {
+  const hub = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/blob\/(.+)$/.exec(url);   // a file's page on GitHub: use the raw file
+  if (hub) url = `https://raw.githubusercontent.com/${hub[1]}/${hub[2]}/${hub[3]}`;
+  if (!/^https:\/\//.test(url)) { toast('Could not load the list'); return; }
+  send('fetch', url);
+}
+function onLink(link) {
+  const m = /^wasd:\/*(add|import)\/?\?(.*)$/i.exec(String(link));
+  if (!m) return;
+  const q = new URLSearchParams(m[2]), kind = m[1].toLowerCase();
+  toggleAdd(false); closeSettings(); if (noteOpen()) toggleNotes(false);
+  if (kind === 'import') { if (q.get('json')) importText(q.get('json')); else if (q.get('url')) fetchList(q.get('url').trim()); return; }
+  let u; try { u = new URL(q.get('url')); if (!/^https?:$/.test(u.protocol)) throw 0; } catch { return; }
+  if (bookmarks.some(b => b.url === u.href)) { toast('Already bookmarked'); return; }
+  ask = { kind: 'add', url: u.href, title: (q.get('title') || '').replace(/\s+/g, ' ').trim().slice(0, 120) }; showAsk();
+}
+
+function toggleAdd(show) { $('#addPanel').classList.toggle('open', show); $('#addBtn').setAttribute('aria-expanded', show); if (show) $('#url').focus({ preventScroll: true }); }
+$('#sortBtn').addEventListener('click', e => e.currentTarget.setAttribute('aria-expanded', document.body.classList.toggle('sorting')));
+$('.seg').addEventListener('click', e => { if (e.target.closest('button')) { document.body.classList.remove('sorting'); $('#sortBtn').setAttribute('aria-expanded', false); } });
+$('#addBtn').addEventListener('click', () => toggleAdd(!$('#addPanel').classList.contains('open')));
+$('#url').addEventListener('input', () => $('#url').classList.remove('bad'));
+$('#addCancel').addEventListener('click', () => toggleAdd(false));
+$('#addForm').addEventListener('submit', e => {
+  e.preventDefault();
+  let raw = $('#url').value.trim(); let u;
+  if (/^[\[{]/.test(raw)) { $('#url').value = ''; toggleAdd(false); importText(raw); return; }   // a list of bookmarks itself
+  if (/^wasd:/i.test(raw)) { $('#url').value = ''; onLink(raw); return; }
+  if (raw && !/^[a-z]+:\/\//i.test(raw)) raw = 'https://' + raw;
+  if (/^https:\/\/[^?#]+\.json([?#]|$)/i.test(raw)) { $('#url').value = ''; toggleAdd(false); fetchList(raw); return; }   // the address of a list
+  try { u = new URL(raw); if (!/^https?:$/.test(u.protocol)) throw 0; }
+  catch { $('#url').classList.add('bad'); $('#url').focus(); return; }
+  if (bookmarks.some(b => b.url === u.href)) { toast('Already bookmarked'); return; }
+  const b = { id: 'b' + Date.now().toString(36), title: u.host.replace(/^www\./, ''), autoTitle: true, url: u.href, file: null, src: null, added: Date.now(), used: 0 };
+  if (group) b.group = group;
+  bookmarks.unshift(b); $('#url').value = ''; toggleAdd(false); save(); render();
+  requestPicture(b.id, 'auto');
+});
+</script>
+</body>
+</html>

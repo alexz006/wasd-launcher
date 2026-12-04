@@ -1,0 +1,391 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WASD Launcher push</title>
+<script>
+// Push delivery of the launcher. Runs in a hidden WebView while there are push subscriptions.
+// - a site's pushManager.subscribe() comes here, the keys are made here and the site gets an address at a push service
+// - the service is Mozilla's (MOZILLA), or the launcher's relay (RELAY, see relay\) when Mozilla cannot be reached
+// - the service hands the site's messages over on a WebSocket, also the ones sent while the launcher was closed
+// - a message is decrypted here and given to the site's service worker as a "push" event (DevTools protocol)
+// - the notification the worker shows is caught in the worker and shown by the launcher
+const RELAY = 'https://push.wasd.fly';
+let MOZILLA = 'wss://push.services.mozilla.com/';   // let, so the tests can switch it off to get the relay
+
+const send = text => chrome.webview.postMessage(text);
+// data\push.log: what happened and when, without site names or texts
+const log = (...what) => { try { send('log\n' + what.map(x => x instanceof Error ? x.message : String(x)).join(' ').replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '(address)').slice(0, 200)); } catch (e) {} };
+const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64 = text => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const rand = n => b64(crypto.getRandomValues(new Uint8Array(n)));
+const cat = (...parts) => { const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of parts) { out.set(p, at); at += p.length; } return out; };
+const wait = (promise, ms, what) => Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new Error(what)), ms))]);
+
+// device: this launcher on the relay. moz: this launcher at Mozilla (its "uaid").
+// subs: { id, origin, scope, key (the site's key), p256dh, auth, priv (JWK), endpoint, via: 'mozilla' | 'relay', channel (Mozilla's id of it) }
+let state = null;
+try { state = JSON.parse(localStorage.push || 'null'); } catch (e) {}
+if (!state || !state.device) state = { device: { id: rand(16), key: rand(24) }, subs: [] };
+const keep = () => { localStorage.push = JSON.stringify(state); send('count\n' + state.subs.length); };
+// Two launchers on one profile have a push page each: the one holding the lock works, the other hands its requests over.
+let active = false;
+const me = rand(8), bus = new BroadcastChannel('wasd-push');
+const pub = s => ({ endpoint: s.endpoint, p256dh: s.p256dh, auth: s.auth, key: s.key });
+
+// ---- DevTools protocol, through the exe ----
+let cdpId = 0;
+const cdpWait = new Map();
+// The time limit keeps a lost answer from holding up later messages.
+const cdp = (method, params = {}, session = '') => new Promise((ok, no) => {
+  const id = String(++cdpId), timer = setTimeout(() => { if (cdpWait.delete(id)) no(new Error(method + ' did not answer')); }, 20000);
+  cdpWait.set(id, { ok: r => { clearTimeout(timer); ok(r); }, no: e => { clearTimeout(timer); no(e); }, method });
+  send(`cdp\n${id}\n${session}\n${method}\n${JSON.stringify(params)}`);
+});
+const regs = new Map();       // scope -> registration id
+const versions = new Map();   // version id -> the worker's state
+const sessions = new Map();   // the worker's target id -> DevTools session
+const sessionSub = new Map(); // DevTools session -> subscription
+const idle = new Map();       // DevTools session -> timer that lets the worker go
+let waiters = [];
+
+function onEvent(m) {
+  const p = m.params || {};
+  if (m.method === 'ServiceWorker.workerRegistrationUpdated') { for (const r of p.registrations) r.isDeleted ? regs.delete(r.scopeURL) : regs.set(r.scopeURL, r.registrationId); }
+  else if (m.method === 'ServiceWorker.workerVersionUpdated') { for (const v of p.versions) v.status === 'redundant' ? versions.delete(v.versionId) : versions.set(v.versionId, v); waiters = waiters.filter(w => !w()); }
+  else if (m.method === 'Target.detachedFromTarget') { for (const [target, s] of sessions) if (s === p.sessionId) sessions.delete(target); sessionSub.delete(p.sessionId); }
+  else if (m.method === 'Runtime.bindingCalled' && p.name === 'wasdPush') fromWorker(m.session, p.payload);
+}
+
+// Runs inside the site's service worker. The worker gets the launcher's subscription,
+// and what it shows and opens is reported to the launcher.
+const hook = function (sub) {
+  self.__wasdSub = sub;
+  if (self.__wasdHook) return;
+  self.__wasdHook = true;
+  const tell = o => { try { wasdPush(JSON.stringify(o)); return true; } catch (e) { return false; } };
+  const buf = t => Uint8Array.from(atob(t.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)).buffer;
+  const R = ServiceWorkerRegistration.prototype;
+  R.showNotification = function (title, opt) { tell({ k: 'show', title: String(title), opt: opt || {} }); return Promise.resolve(); };
+  R.getNotifications = () => Promise.resolve([]);
+  const subscription = () => {
+    const s = self.__wasdSub;
+    if (!s) return null;
+    const o = Object.create(PushSubscription.prototype);
+    Object.defineProperties(o, { endpoint: { value: s.endpoint, enumerable: true }, expirationTime: { value: null, enumerable: true },
+      options: { value: { userVisibleOnly: true, applicationServerKey: s.key ? buf(s.key) : null }, enumerable: true } });
+    o.getKey = name => name === 'p256dh' ? buf(s.p256dh) : name === 'auth' ? buf(s.auth) : null;
+    o.toJSON = () => ({ endpoint: s.endpoint, expirationTime: null, keys: { p256dh: s.p256dh, auth: s.auth } });
+    o.unsubscribe = () => Promise.resolve(false);
+    return o;
+  };
+  const pm = Object.create(PushManager.prototype);
+  pm.getSubscription = () => Promise.resolve(subscription());
+  pm.subscribe = () => { const s = subscription(); return s ? Promise.resolve(s) : Promise.reject(new DOMException('Registration failed - push service error', 'AbortError')); };
+  pm.permissionState = () => Promise.resolve('granted');
+  Object.defineProperty(R, 'pushManager', { get: () => pm, configurable: true });
+  const C = Clients.prototype, open = C.openWindow, W = WindowClient.prototype, focus = W.focus, navigate = W.navigate;
+  const full = url => new URL(url, self.registration.scope).href;
+  C.openWindow = function (url) { let u; try { u = full(url); } catch (e) { return Promise.reject(new TypeError('Invalid URL')); } return tell({ k: 'open', url: u }) ? Promise.resolve(null) : open.call(this, url); };
+  W.focus = function () { return tell({ k: 'focus' }) ? Promise.resolve(this) : focus.call(this); };
+  W.navigate = function (url) { let u; try { u = full(url); } catch (e) { return Promise.reject(new TypeError('Invalid URL')); } return tell({ k: 'open', url: u }) ? Promise.resolve(this) : navigate.call(this, url); };
+  self.__wasdClick = n => {
+    const e = new Event('notificationclick');
+    n.close = () => {}; n.actions = [];
+    e.notification = n; e.action = ''; e.reply = null;
+    e.waitUntil = p => { Promise.resolve(p).catch(() => {}); };
+    self.dispatchEvent(e);
+  };
+};
+
+// the newest one, a replaced version may still be listed
+const activeWorker = id => [...versions.values()].filter(v => v.registrationId === id && v.status === 'activated').sort((a, b) => Number(b.versionId) - Number(a.versionId))[0];
+// Make the engine report all registrations and workers again.
+async function refreshWorkers() {
+  for (const [target, session] of sessions) { clearTimeout(idle.get(session)); idle.delete(session); cdp('Target.detachFromTarget', { sessionId: session }).catch(() => {}); }
+  sessions.clear(); sessionSub.clear(); regs.clear(); versions.clear();
+  await cdp('ServiceWorker.disable').catch(() => {});
+  await cdp('ServiceWorker.enable');
+  await new Promise(ok => setTimeout(ok, 1500));
+}
+// Start the site's worker with the hook in it, also when no page of the site is open.
+async function ensureWorker(sub, again = false) {
+  const id = regs.get(sub.scope);
+  if (id === undefined) throw new Error('the site has no service worker any more');
+  let v = activeWorker(id);
+  if (!v || v.runningStatus !== 'running' || !v.targetId) {
+    await cdp('ServiceWorker.startWorker', { scopeURL: sub.scope });
+    v = await wait(new Promise(ok => { const check = () => { const x = activeWorker(id); if (x && x.runningStatus === 'running' && x.targetId) { ok(x); return true; } return false; }; if (!check()) waiters.push(check); }), 15000, 'the worker did not start');
+  }
+  try {
+    let session = sessions.get(v.targetId);
+    if (!session) {
+      session = (await cdp('Target.attachToTarget', { targetId: v.targetId, flatten: true })).sessionId;
+      sessions.set(v.targetId, session);
+      await cdp('Runtime.addBinding', { name: 'wasdPush' }, session);
+    }
+    sessionSub.set(session, sub);
+    await cdp('Runtime.evaluate', { expression: `(${hook})(${JSON.stringify(pub(sub))})` }, session);
+    // an attached worker never sleeps, so it is let go after a quiet while
+    clearTimeout(idle.get(session));
+    idle.set(session, setTimeout(() => { idle.delete(session); sessions.delete(v.targetId); sessionSub.delete(session); cdp('Target.detachFromTarget', { sessionId: session }).catch(() => {}); }, 30000));
+    return { session, registrationId: id };
+  } catch (e) {   // the worker was stopped in between, start over
+    sessions.delete(v.targetId); versions.delete(v.versionId);
+    if (again) throw e;
+    return ensureWorker(sub, true);
+  }
+}
+
+// ---- notifications of the worker ----
+const notes = new Set();
+let noteSeq = 0;
+function fromWorker(session, payload) {
+  const sub = sessionSub.get(session);
+  let m = null;
+  try { m = JSON.parse(payload); } catch (e) {}
+  if (!sub || !m) return;
+  if (m.k === 'show') { log('shown'); showNote(sub, m.title, m.opt || {}); }
+  else if (m.k === 'open') { try { if (new URL(m.url).origin === sub.origin) send('open\n' + m.url); } catch (e) {} }
+}
+// Shown through this page's own Notification, which the exe draws. The tag carries the site and its tag:
+// \x01 origin \x01 unique part (when the site gave no tag) \x01 tag
+function showNote(sub, title, opt) {
+  const abs = u => { try { const x = new URL(u, sub.scope); return /^https?:$/.test(x.protocol) ? x.href : ''; } catch (e) { return ''; } };
+  const tag = String(opt.tag || '');
+  const init = { body: String(opt.body || '').slice(0, 2000), tag: '\x01' + sub.origin + '\x01' + (tag ? '' : ++noteSeq) + '\x01' + tag,
+    requireInteraction: !!opt.requireInteraction, silent: !!opt.silent, renotify: !!opt.renotify };
+  if (opt.icon && abs(opt.icon)) init.icon = abs(opt.icon);
+  const n = new Notification(String(title).slice(0, 300), init);
+  notes.add(n);
+  n.onclose = () => notes.delete(n);
+  n.onclick = async () => {
+    notes.delete(n);
+    try {
+      const w = await ensureWorker(sub);
+      await cdp('Runtime.evaluate', { expression: `self.__wasdClick(${JSON.stringify({ title: String(title), body: init.body, tag, icon: init.icon || '', data: opt.data === undefined ? null : opt.data })})`, userGesture: true }, w.session);
+    } catch (e) { console.warn('click', e); }
+  };
+}
+
+// ---- the relay ----
+let ws = null, linking = null, retry = 2000, lastHeard = 0;
+const acks = new Map();
+function link() {
+  if (linking) return linking;
+  linking = new Promise((ok, no) => {
+    const s = new WebSocket(RELAY.replace(/^http/, 'ws') + '/ws?device=' + state.device.id + '&key=' + state.device.key);
+    s.onopen = () => { ws = s; retry = 2000; lastHeard = Date.now(); ok(s); };
+    s.onmessage = e => { lastHeard = Date.now(); if (e.data === 'pong') return; let m = null; try { m = JSON.parse(e.data); } catch (x) {} if (m) onRelay(m); };
+    s.onclose = () => {
+      s.onclose = null;
+      if (ws === s) ws = null;
+      linking = null;
+      no(new Error('no connection to the relay'));
+      for (const a of acks.values()) a(false);
+      acks.clear();
+      if (state.subs.some(viaRelay)) { setTimeout(() => link().catch(() => {}), retry); retry = Math.min(retry * 2, 60000); }
+    };
+  });
+  return linking;
+}
+// A connection can die silently (sleep, another network). Both are reopened when the tick below comes late,
+// the system says "online" again, or a ping gets no answer.
+const drop = s => { if (!s) return; try { s.close(); } catch (e) {} setTimeout(() => { if (s.onclose) s.onclose(); }, 5000); };   // closing a dead connection may take minutes to be noticed
+const relink = why => {
+  if (!active) return;
+  log('reconnect:', why);
+  drop(ws); drop(moz);
+  setTimeout(() => { if (!ws && !linking && state.subs.some(viaRelay)) link().catch(() => {}); if (!moz && !mozLinking && state.subs.some(s => s.via === 'mozilla')) mozLink().catch(() => {}); }, 6000);
+};
+let lastTick = Date.now(), mozPinged = 0;
+setInterval(() => {
+  const now = Date.now(), late = now - lastTick > 150000;
+  lastTick = now;
+  if (!active) return;
+  if (late) { relink('the computer slept'); return; }
+  if (ws) { if (now - lastHeard > 150000) drop(ws); else ws.send('ping'); }
+  if (moz) {
+    const quiet = now - mozHeard;
+    if (mozPinged && mozHeard < mozPinged && now - mozPinged > 40000) { mozPinged = 0; log('the push service does not answer'); drop(moz); }
+    else if (quiet > 300000 && !mozPinged) { mozPinged = now; moz.send('{}'); }   // Mozilla wants pings to be rare
+    else if (mozHeard >= mozPinged) mozPinged = 0;
+  }
+}, 45000);
+addEventListener('online', () => relink('online again'));
+const relayAsk = m => wait(new Promise((ok, no) => { acks.set(m.id, yes => yes ? ok() : no(new Error('the relay refused'))); ws.send(JSON.stringify(m)); }), 10000, 'the relay did not answer');
+
+let chain = Promise.resolve();   // messages go to the workers one by one, in the order they came
+function deliver(sub, body) {
+  chain = chain.then(async () => {
+    const text = body && body.length ? new TextDecoder().decode(await decrypt(sub, body)) : '';
+    const hand = async () => { const w = await ensureWorker(sub); await cdp('ServiceWorker.deliverPushMessage', { origin: sub.origin, registrationId: w.registrationId, data: text }); };
+    try { await hand(); }
+    catch (e) { log('message failed, once more:', e); await refreshWorkers(); await hand(); }
+    log('message given to the site');
+  }).catch(e => { console.warn('push', e); log('message lost:', e); });
+}
+function onRelay(m) {
+  if ((m.t === 'ok' || m.t === 'no') && acks.has(m.id)) { acks.get(m.id)(m.t === 'ok'); acks.delete(m.id); }
+  else if (m.t === 'push') {
+    ws.send(JSON.stringify({ t: 'ack', n: m.n }));
+    const sub = state.subs.find(s => viaRelay(s) && s.id === m.sub);
+    if (!sub) { ws.send(JSON.stringify({ t: 'unsub', id: m.sub })); return; }
+    deliver(sub, m.body ? unb64(m.body) : null);
+  }
+}
+
+// ---- Mozilla's push service (autopush): one WebSocket, JSON messages ----
+//   hello { uaid } -> hello { uaid }: who we are. A new uaid in the answer means the service forgot us and the subscriptions.
+//   register { channelID, key } -> register { pushEndpoint }: a subscription
+//   notification { channelID, version, data } -> ack: a message
+const viaRelay = s => s.via !== 'mozilla';
+let moz = null, mozLinking = null, mozRetry = 2000, mozHeard = 0;
+const mozWait = new Map();   // channelID -> the answer to register / unregister
+function mozLink() {
+  if (mozLinking) return mozLinking;
+  mozLinking = new Promise((ok, no) => {
+    const s = new WebSocket(MOZILLA);
+    setTimeout(() => { if (moz !== s && s.onclose) { log('the push service did not greet'); drop(s); } }, 20000);
+    s.onopen = () => s.send(JSON.stringify(Object.assign({ messageType: 'hello', use_webpush: true, broadcasts: {} }, state.moz ? { uaid: state.moz } : {})));
+    s.onmessage = e => {
+      mozHeard = Date.now();
+      let m = null;
+      try { m = JSON.parse(e.data); } catch (x) {}
+      if (!m || !m.messageType) return;
+      if (m.messageType === 'hello') {
+        if (m.status !== 200 || !m.uaid) { s.close(); return; }
+        if (state.moz && state.moz !== m.uaid) state.subs = state.subs.filter(viaRelay);   // forgotten by the service, those subscriptions are dead
+        state.moz = m.uaid; keep();
+        moz = s; mozRetry = 2000; mozPinged = 0; log('connected to the push service'); ok(s);
+      } else if (m.messageType === 'register' || m.messageType === 'unregister') { const w = mozWait.get(m.channelID); if (w) { mozWait.delete(m.channelID); w(m); } }
+      else if (m.messageType === 'notification') {
+        s.send(JSON.stringify({ messageType: 'ack', updates: [{ channelID: m.channelID, version: m.version, code: 100 }] }));
+        const sub = state.subs.find(x => x.via === 'mozilla' && x.channel === m.channelID);
+        log(sub ? 'message came' : 'message for a subscription that is gone');
+        if (!sub) { s.send(JSON.stringify({ messageType: 'unregister', channelID: m.channelID, code: 200 })); return; }
+        const how = m.headers && m.headers.encoding;
+        if (m.data && how && how !== 'aes128gcm') { console.warn('push', 'encoding ' + how + ' is not supported'); return; }
+        deliver(sub, m.data ? unb64(m.data) : null);
+      }
+    };
+    s.onclose = () => {
+      s.onclose = null;   // once, also called by drop() when the engine stays silent
+      if (moz === s) { moz = null; log('the push service connection closed'); }
+      mozLinking = null;
+      no(new Error('no connection to the push service'));
+      for (const w of mozWait.values()) w(null);
+      mozWait.clear();
+      if (state.subs.some(x => x.via === 'mozilla')) { setTimeout(() => mozLink().catch(() => {}), mozRetry); mozRetry = Math.min(mozRetry * 2, 60000); }
+    };
+  });
+  return mozLink.last = mozLinking;
+}
+const mozAsk = m => wait(new Promise(ok => { mozWait.set(m.channelID, ok); moz.send(JSON.stringify(m)); }), 10000, 'the push service did not answer');
+async function mozSubscribe(sub) {
+  await wait(mozLink(), 10000, 'no connection to the push service');
+  const channel = crypto.randomUUID();
+  const r = await mozAsk(Object.assign({ messageType: 'register', channelID: channel }, sub.key ? { key: sub.key } : {}));
+  if (!r || r.status !== 200 || !/^https:\/\//.test(r.pushEndpoint || '')) throw new Error('the push service refused');
+  sub.via = 'mozilla'; sub.channel = channel; sub.endpoint = r.pushEndpoint;
+}
+async function relaySubscribe(sub) {
+  await wait(link(), 10000, 'no connection to the relay');
+  await relayAsk({ t: 'sub', id: sub.id, key: sub.key });
+  sub.via = 'relay'; sub.endpoint = `${RELAY}/p/${state.device.id}.${sub.id}`;
+}
+
+// RFC 8291 (aes128gcm): salt 16 | record size 4 | key length 1 | the sender's public key | encrypted records
+async function decrypt(sub, data) {
+  const salt = data.subarray(0, 16), size = new DataView(data.buffer, data.byteOffset + 16, 4).getUint32(0), keyLen = data[20];
+  const senderRaw = data.subarray(21, 21 + keyLen), body = data.subarray(21 + keyLen), text = new TextEncoder();
+  const mine = await crypto.subtle.importKey('jwk', sub.priv, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+  const sender = await crypto.subtle.importKey('raw', senderRaw, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: sender }, mine, 256));
+  const hkdf = async (salt, key, info, bytes) => new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, await crypto.subtle.importKey('raw', key, 'HKDF', false, ['deriveBits']), bytes * 8));
+  const ikm = await hkdf(unb64(sub.auth), shared, cat(text.encode('WebPush: info\0'), unb64(sub.p256dh), senderRaw), 32);
+  const cek = await crypto.subtle.importKey('raw', await hkdf(salt, ikm, text.encode('Content-Encoding: aes128gcm\0'), 16), 'AES-GCM', false, ['decrypt']);
+  const nonce = await hkdf(salt, ikm, text.encode('Content-Encoding: nonce\0'), 12);
+  const out = [];
+  for (let at = 0, seq = 0; at < body.length; at += size, seq++) {
+    const iv = nonce.slice(), view = new DataView(iv.buffer);
+    view.setUint32(8, (view.getUint32(8) ^ seq) >>> 0);
+    const plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, cek, body.subarray(at, at + size)));
+    let end = plain.length;
+    while (end > 0 && plain[end - 1] === 0) end--;   // zero padding, before it the byte that ends the record
+    out.push(plain.subarray(0, Math.max(end - 1, 0)));
+  }
+  return cat(...out);
+}
+
+// ---- requests of a site's page: { origin, id, op, arg, allowed }. origin and allowed are set by the exe ----
+const asking = new Map();   // origin -> subscriptions being made now
+async function onRequest(m, out = send) {
+  const answer = r => out(`reply\n${m.origin}\n${m.id}\n${JSON.stringify(r)}`);
+  try {
+    let a = null;
+    try { a = JSON.parse(m.arg); } catch (e) {}
+    const scope = String(a && a.scope || '');
+    if (new URL(scope).origin !== m.origin) throw new Error('scope');
+    const cur = state.subs.find(s => s.origin === m.origin && s.scope === scope);
+    if (m.op === 'get') answer({ sub: cur ? pub(cur) : null });
+    else if (m.op === 'unsubscribe') {
+      if (cur) {
+        state.subs = state.subs.filter(s => s !== cur); keep();
+        if (viaRelay(cur)) link().then(() => ws.send(JSON.stringify({ t: 'unsub', id: cur.id }))).catch(() => {});
+        else mozLink().then(() => moz.send(JSON.stringify({ messageType: 'unregister', channelID: cur.channel, code: 200 }))).catch(() => {});
+      }
+      answer({ ok: !!cur });
+    } else if (m.op === 'subscribe') {
+      if (!m.allowed) { answer({ error: ['NotAllowedError', 'Registration failed - permission denied'] }); return; }
+      const key = String(a.key || '');
+      if (key && !/^[A-Za-z0-9_-]{80,100}$/.test(key)) { answer({ error: ['InvalidAccessError', 'Registration failed - the applicationServerKey is not valid'] }); return; }
+      if (cur && cur.key === key) { answer({ sub: pub(cur) }); return; }
+      if (state.subs.filter(s => s.origin === m.origin).length + (asking.get(m.origin) || 0) >= 8) { answer({ error: ['AbortError', 'Registration failed - push service error'] }); return; }
+      if (cur) { answer({ error: ['InvalidStateError', 'Registration failed - A subscription with a different applicationServerKey (or gcm_sender_id) already exists; to change the applicationServerKey, unsubscribe then resubscribe.'] }); return; }
+      const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+      const sub = { id: rand(16), origin: m.origin, scope, key, p256dh: b64(await crypto.subtle.exportKey('raw', pair.publicKey)), auth: rand(16), priv: await crypto.subtle.exportKey('jwk', pair.privateKey) };
+      asking.set(m.origin, (asking.get(m.origin) || 0) + 1);
+      try { try { await mozSubscribe(sub); } catch (e) { console.warn('push service', e); await relaySubscribe(sub); } }
+      finally { asking.set(m.origin, asking.get(m.origin) - 1); }
+      state.subs.push(sub); keep();
+      answer({ sub: pub(sub) });
+    } else answer({ error: ['AbortError', 'Registration failed - push service error'] });
+  } catch (e) { console.warn('request', e); answer({ error: ['AbortError', 'Registration failed - push service error'] }); }
+}
+
+chrome.webview.addEventListener('message', e => {
+  const m = e.data;
+  if (!m) return;
+  if (m.t === 'cdp') { const w = cdpWait.get(String(m.id)); if (w) { cdpWait.delete(String(m.id)); m.ok ? w.ok(m.r || {}) : w.no(new Error(w.method + ' failed')); } }
+  else if (m.t === 'event') onEvent(m);
+  else if (!active && (m.t === 'req' || m.t === 'forget')) bus.postMessage({ from: me, m });
+  else if (m.t === 'req') onRequest(m);
+  else if (m.t === 'forget') forget(m);
+});
+function forget(m) {   // the site's last bookmark was deleted, drop its subscriptions
+  for (const sub of state.subs.filter(s => s.origin === m.origin)) {
+    if (viaRelay(sub)) link().then(() => ws.send(JSON.stringify({ t: 'unsub', id: sub.id }))).catch(() => {});
+    else mozLink().then(() => moz.send(JSON.stringify({ messageType: 'unregister', channelID: sub.channel, code: 200 }))).catch(() => {});
+  }
+  state.subs = state.subs.filter(s => s.origin !== m.origin); keep();
+}
+bus.onmessage = e => {
+  const d = e.data || {};
+  if (d.to === me) send(d.text);
+  else if (active && d.m && d.m.t === 'req') onRequest(d.m, text => bus.postMessage({ to: d.from, text }));
+  else if (active && d.m && d.m.t === 'forget') forget(d.m);
+};
+cdp('ServiceWorker.enable').catch(() => {});
+const work = () => {
+  active = true;
+  try { const saved = JSON.parse(localStorage.push || 'null'); if (saved && saved.device) state = saved; } catch (e) {}
+  keep();
+  if (state.subs.some(viaRelay)) link().catch(() => {});
+  if (state.subs.some(s => s.via === 'mozilla')) mozLink().catch(() => {});
+  return new Promise(() => {});   // held while this page lives
+};
+navigator.locks.request('wasd-push', { ifAvailable: true }, lock => {
+  const held = lock ? work() : (navigator.locks.request('wasd-push', work), null);   // taken: wait for the other page to go
+  send('ready');
+  return held;
+});
+</script>
