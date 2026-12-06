@@ -83,6 +83,7 @@ static ComPtr<ICoreWebView2> g_bg;
 static bool g_bgStarting = false, g_bgReady = false;
 static std::vector<std::wstring> g_bgQueue;   // messages for push.html until it is ready
 static std::wstring g_startPage;       // --page=<address> with --bookmark: the page of that site to open, from a click on its notification
+static bool g_private = false;         // started on a bookmark that opens InPrivate: this window's pages keep nothing
 static std::wstring g_startBookmark;   // --bookmark=<id> from a bookmark's shortcut: open its site instead of the home page
 static bool g_startDone = false;       // the home page is told once, to count the visit
 static ComPtr<ICoreWebView2Controller> g_controller;
@@ -1393,11 +1394,11 @@ static void SetOptions(bool autostart, bool startMin, bool tray, bool newWin, bo
 }
 static std::wstring OptionsJson() {   // a part of the state for the home page
     return std::wstring(L",\"autostart\":") + (AutostartOn() ? L"true" : L"false") + L",\"startmin\":" + (g_startMin ? L"true" : L"false") + L",\"tray\":" + (g_trayOpt ? L"true" : L"false") +
-        L",\"newwin\":" + (g_newWin ? L"true" : L"false") + L",\"minopen\":" + (g_minOpen ? L"true" : L"false") + L",\"updates\":" + (g_updatesOpt ? L"true" : L"false");
+        L",\"newwin\":" + (g_newWin ? L"true" : L"false") + L",\"minopen\":" + (g_minOpen ? L"true" : L"false") + L",\"updates\":" + (g_updatesOpt ? L"true" : L"false") + L",\"private\":" + (g_private ? L"true" : L"false");
 }
 // ---- Updates: the latest release on GitHub. The archive holds a folder with the program in it. ----
 #ifndef WASD_VERSION
-#define WASD_VERSION L"1.0.0"
+#define WASD_VERSION L"1.0.1"
 #endif
 #ifdef WASD_UPDATE_TEST
 static const wchar_t* kUpdateFeed = L"http://127.0.0.1:18995/latest";
@@ -2363,6 +2364,7 @@ static void ReadBookmarkOptions(const std::wstring& id) {
         SetBookmarkSize(id, JsonMember(data, o, "win", a, b));
         SetBookmarkLast(id, JsonMember(data, o, "last", a, b));
         if (JsonMember(data, o, "nofs", a, b)) g_noSiteFullscreen.insert(id);
+        g_private = JsonMember(data, o, "incog", a, b);
         if (JsonMember(data, o, "bg", a, b)) g_runsHidden.insert(id);
         if (JsonMember(data, o, "tray", a, b)) SetTrayFor(id, FromUtf8(JsonTextOf(data, o, "tray")));
         return;
@@ -3223,6 +3225,7 @@ struct Toast {
     bool closing = false;             // fading out
     bool bar = false;                 // not a notification: the "Close all" line over them
     bool placed = false;
+    bool clipped = false;             // cut at the edge of the screen on its way in
     int x = 0, y = 0, width = 0;      // its place on the screen
     int at = 0, from = 0;             // where it is now on its way to y, and where that way began
     ULONGLONG moveStart = 0, fadeStart = 0;
@@ -3334,6 +3337,8 @@ static void PlaceToast(Toast* t) {
     int seen = t->edge - (t->x + t->slide);   // the part left of the edge
     SetWindowRgn(t->hwnd, t->slide > 0 ? CreateRectRgn(0, 0, max(0, min(t->width, seen)), t->height) : nullptr, TRUE);
     SetWindowPos(t->hwnd, HWND_TOPMOST, t->x + t->slide, t->at, t->width, t->height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    if (t->slide > 0 || t->clipped) RedrawWindow(t->hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);   // a layered window does not paint by itself what its region uncovers
+    t->clipped = t->slide > 0;
 }
 static HWND NewToastWindow(Toast* t) {
     HWND w = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED, kToastClass, L"", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
@@ -4586,6 +4591,18 @@ static void SetupWebView() {
     }
 }
 
+// The main page's controller, InPrivate for a bookmark with that option.
+static __declspec(noinline) HRESULT MakeMainView(ICoreWebView2Environment* env, ICoreWebView2CreateCoreWebView2ControllerCompletedHandler* made) {
+    if (!g_private) return env->CreateCoreWebView2Controller(g_hwnd, made);
+    ComPtr<ICoreWebView2Environment10> env10;
+    ComPtr<ICoreWebView2ControllerOptions> opt;
+    HRESULT hr = env->QueryInterface(IID_PPV_ARGS(&env10));
+    if (SUCCEEDED(hr)) hr = env10->CreateCoreWebView2ControllerOptions(&opt);
+    if (SUCCEEDED(hr)) hr = opt->put_IsInPrivateModeEnabled(TRUE);
+    if (SUCCEEDED(hr)) hr = env10->CreateCoreWebView2ControllerWithOptions(g_hwnd, opt.Get(), made);
+    return hr;
+}
+
 static void CreateWebView() {
     std::wstring args = kBrowserArgs;
     if (!g_flags.empty()) args += L" " + g_flags;
@@ -4600,8 +4617,7 @@ static void CreateWebView() {
             [](HRESULT res, ICoreWebView2Environment* env) -> HRESULT {
                 if (FAILED(res) || !env) { Fail(L"WebView2 failed to start.", res); return S_OK; }
                 g_env = env;
-                env->CreateCoreWebView2Controller(g_hwnd,
-                    Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
+                auto made = Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
                         [](HRESULT res2, ICoreWebView2Controller* ctrl) -> HRESULT {
                             if (FAILED(res2) || !ctrl) { Fail(L"WebView2 failed to start.", res2); return S_OK; }
                             g_controller = ctrl;
@@ -4611,7 +4627,8 @@ static void CreateWebView() {
                             ApplyWindowColors(dark ? kDarkBg : kLightBg, dark ? kDarkFg : kLightFg, dark);
                             SetupWebView();
                             return S_OK;
-                        }).Get());
+                        });
+                if (FAILED(MakeMainView(env, made.Get()))) Fail(L"WebView2 failed to start.", E_NOINTERFACE);
                 return S_OK;
             }).Get());
     if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)) {   // no WebView2 Runtime on this computer

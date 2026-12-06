@@ -2,7 +2,7 @@
 <!-- Embedded into WASDLauncher.exe by resource.rc. Runs as the current user (no elevation), declares Windows 10/11,
      per-monitor DPI, long paths, UTF-8 for ANSI APIs, and the current look of system dialogs. -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity type="win32" name="WASDFly.WASDLauncher" version="1.0.0.0" processorArchitecture="amd64"/>
+  <assemblyIdentity type="win32" name="WASDFly.WASDLauncher" version="1.0.1.0" processorArchitecture="amd64"/>
   <description>WASD Launcher - launcher for WebGPU and WebGL browser games</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>

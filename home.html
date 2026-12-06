@@ -368,6 +368,10 @@ kbd { font: 500 11px var(--f-mono); padding: 1px 5px; border: 1px solid var(--li
         <label class="check"><input type="checkbox" id="bmBg"><span>Keep running in the tray</span></label>
       </div>
       <div class="field">
+        <span class="cap">Privacy</span>
+        <label class="check"><input type="checkbox" id="bmIncog"><span>Open in incognito mode</span></label>
+      </div>
+      <div class="field">
         <span class="cap">Full screen</span>
         <label class="check"><input type="checkbox" id="bmNoFs"><span>Block requests from the site (F11 still works)</span></label>
       </div>
@@ -652,9 +656,12 @@ function overlays() {
     : `<div class="confirm${fr}">
         <p>Delete "${esc(b.title)}"?</p>
         <div class="row"><button class="btn danger" data-act="del">Delete</button><button class="btn" data-act="keep">Cancel</button></div></div>`);
-  if (openMenu) {   // no room above within the card: open the menu downwards if the window has room
-    const m = card.querySelector('.menu');
-    if (m.getBoundingClientRect().top < card.getBoundingClientRect().top) { m.classList.add('down'); if (m.getBoundingClientRect().bottom > innerHeight) m.classList.remove('down'); }
+  if (openMenu) {   // above the button; downwards when there is no room above; else moved until the whole menu is in the window
+    const m = card.querySelector('.menu'), st = $('.status').getBoundingClientRect(), lo = 12, hi = (st.height ? st.top : innerHeight) - 8;   // lo: the card with a menu rises by 3px
+    if (m.getBoundingClientRect().top < Math.max(lo, card.getBoundingClientRect().top)) { m.classList.add('down'); if (m.getBoundingClientRect().bottom > hi) m.classList.remove('down'); }
+    const r = m.getBoundingClientRect();
+    const dy = r.top < lo || r.height > hi - lo ? lo - r.top : r.bottom > hi ? hi - r.bottom : 0, dx = r.left < lo ? lo - r.left : 0;
+    if (dx || dy) m.style.translate = `${dx}px ${dy}px`;
   }
 }
 
@@ -786,7 +793,7 @@ function onState(m) {
   const cmd = (all.startsWith(flat) ? all.slice(flat.length) : all).trim();
   $('#cmdFlags').textContent = cmd; $('#cmdField').hidden = !cmd;
   onNotes(m.notes); notify = m.notify || 'app'; theme = m.theme || 'system'; send('subs', 'list');
-  opts = { autostart: !!m.autostart, startmin: !!m.startmin, tray: !!m.tray, newwin: !!m.newwin, minopen: !!m.minopen, updates: !!m.updates };
+  opts = { autostart: !!m.autostart, startmin: !!m.startmin, tray: !!m.tray, newwin: !!m.newwin, minopen: !!m.minopen, updates: !!m.updates, priv: !!m.private };
   if (editId) { const b = bookmarks.find(x => x.id === editId); if (b) openBookmark(b); else send('closeSettings'); }
   else if (only) openSettings();
   intro = true;
@@ -829,7 +836,7 @@ if (host) {
 let lastPage = {};   // bookmark id -> the page it was left on, kept by the launcher
 function launch(b) {
   b.used = Date.now(); save();
-  if (opts.newwin) { send('window', b.id); render(); return; }   // each bookmark in a window of its own
+  if (opts.newwin || !!b.incog !== !!opts.priv) { send('window', b.id); render(); return; }   // each bookmark in a window of its own, an incognito one always
   send('play', b.id, b.file ? b.src : 'none', b.theme || '', b.app ? '0' : '1', b.win ? '1' : '0', b.last ? '1' : '0', b.nofs ? '1' : '0', b.bg ? '1' : '0', b.tray || 'd');
   document.body.classList.add('leaving');
   const to = b.last && /^https?:\/\//.test(lastPage[b.id] || '') ? lastPage[b.id] : b.url;
@@ -866,7 +873,7 @@ function openBookmark(b) {
   $('#bmTitle').value = b.title; $('#bmUrl').value = b.url; $('#bmUrl').classList.remove('bad');
   $('#bmGroupField').hidden = !groups.length;
   $('#bmGroup').innerHTML = '<option value="">No group</option>' + groups.map(g => `<option value="${esc(g.id)}"${b.group === g.id ? ' selected' : ''}>${esc(g.name)}</option>`).join('');
-  $('#bmWin').checked = !!b.win; $('#bmLast').checked = !!b.last; $('#bmNoFs').checked = !!b.nofs; $('#bmBg').checked = !!b.bg; $('#bmTray').value = b.tray || '';
+  $('#bmWin').checked = !!b.win; $('#bmLast').checked = !!b.last; $('#bmNoFs').checked = !!b.nofs; $('#bmBg').checked = !!b.bg; $('#bmIncog').checked = !!b.incog; $('#bmTray').value = b.tray || '';
   $('#bmDrawer').classList.add('open'); $('#scrim').classList.add('open');
   $('#bmTitle').focus({ preventScroll: true }); $('#bmTitle').select();
 }
@@ -897,6 +904,7 @@ $('#bmForm').addEventListener('submit', e => {
   if ($('#bmLast').checked) b.last = 1; else delete b.last;
   if ($('#bmNoFs').checked) b.nofs = 1; else delete b.nofs;
   if ($('#bmBg').checked) b.bg = 1; else delete b.bg;
+  if ($('#bmIncog').checked) b.incog = 1; else delete b.incog;
   if ($('#bmTray').value) b.tray = $('#bmTray').value; else delete b.tray;
   if (readdressed) delete lastPage[b.id];
   send('opts', b.id, b.win ? '1' : '0', b.last ? '1' : '0', readdressed ? '1' : '0', b.nofs ? '1' : '0', b.bg ? '1' : '0', b.tray || 'd');
@@ -1094,7 +1102,7 @@ $('#setForm').addEventListener('submit', e => {
   if ($('#setNotify').value !== notify) { notify = $('#setNotify').value; send('notify', notify); }
   if ($('#setTheme').value !== theme) { theme = $('#setTheme').value; send('scheme', theme); }
   const o = { autostart: $('#setAuto').checked, startmin: $('#setMin').checked, tray: $('#setTray').checked, newwin: $('#setNewWin').checked, minopen: $('#setMinOpen').checked, updates: $('#setUpdates').checked };
-  if (o.autostart !== opts.autostart || o.startmin !== opts.startmin || o.tray !== opts.tray || o.newwin !== opts.newwin || o.minopen !== opts.minopen || o.updates !== opts.updates) { opts = o; send('options', +o.autostart, +o.startmin, +o.tray, +o.newwin, +o.minopen, +o.updates); }
+  if (o.autostart !== opts.autostart || o.startmin !== opts.startmin || o.tray !== opts.tray || o.newwin !== opts.newwin || o.minopen !== opts.minopen || o.updates !== opts.updates) { opts = { ...o, priv: opts.priv }; send('options', +o.autostart, +o.startmin, +o.tray, +o.newwin, +o.minopen, +o.updates); }
   const v = $('#setFlags').value.split('\n').map(l => l.trim()).filter(Boolean).join('\n');
   if (v === savedFlags) { closeSettings(); return; }
   $('#setSave').disabled = true;
