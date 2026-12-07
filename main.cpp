@@ -1398,7 +1398,7 @@ static std::wstring OptionsJson() {   // a part of the state for the home page
 }
 // ---- Updates: the latest release on GitHub. The archive holds a folder with the program in it. ----
 #ifndef WASD_VERSION
-#define WASD_VERSION L"1.0.1"
+#define WASD_VERSION L"1.0.2"
 #endif
 #ifdef WASD_UPDATE_TEST
 static const wchar_t* kUpdateFeed = L"http://127.0.0.1:18995/latest";

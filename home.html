@@ -24,6 +24,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; }
+html:has(.scrim.open, .askbox:not([hidden])) { overflow: hidden; scrollbar-gutter: stable; }   /* the page under a drawer or a dialog does not scroll */
 body { user-select: none; }
 input, textarea { user-select: text; }
 .checks { display: flex; gap: 18px; justify-content: center; }
